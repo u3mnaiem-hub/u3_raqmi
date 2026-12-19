@@ -161,71 +161,102 @@ class GeminiOcrEngine implements OcrEngine {
     required Uint8List imageBytes,
     required String prompt,
   }) async {
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey',
-    );
-    final payload = {
-      'contents': [
-        {
-          'parts': [
-            {'text': prompt},
-            {
-              'inline_data': {
-                'mime_type': 'image/jpeg',
-                'data': base64Encode(imageBytes),
-              },
-            },
-          ],
-        },
-      ],
-      'generationConfig': {
-        'temperature': 0,
-        'responseMimeType': 'application/json',
-      },
-    };
+    final modelsToTry = <String>[
+      modelId.trim(),
+      ...AppConstants.fallbackGeminiModels.where((m) => m != modelId.trim()),
+    ];
 
-    final response = await _client
-        .post(
-          uri,
-          headers: const {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        )
-        .timeout(AppConstants.ocrRequestTimeout);
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AppFailure(
-        'Gemini API returned HTTP ${response.statusCode}: ${response.body}',
-        code: 'gemini_http_${response.statusCode}',
+    AppFailure? lastFailure;
+    for (final candidateModel in modelsToTry) {
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey',
       );
+      final payload = {
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+              {
+                'inline_data': {
+                  'mime_type': 'image/jpeg',
+                  'data': base64Encode(imageBytes),
+                },
+              },
+            ],
+          },
+        ],
+        'generationConfig': {
+          'temperature': 0,
+          'responseMimeType': 'application/json',
+        },
+      };
+
+      final response = await _client
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(AppConstants.ocrRequestTimeout);
+
+      // If this model ID is deprecated/404, try the next active model automatically!
+      if (response.statusCode == 404) {
+        lastFailure = AppFailure(
+          'Model $candidateModel not found (HTTP 404).',
+          code: 'gemini_http_404',
+        );
+        continue;
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AppFailure(
+          'Gemini API ($candidateModel) returned HTTP ${response.statusCode}: ${response.body}',
+          code: 'gemini_http_${response.statusCode}',
+        );
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final candidates = (data['candidates'] as List?) ?? const [];
+      if (candidates.isEmpty) {
+        throw const AppFailure(
+          'Gemini API returned no candidates.',
+          code: 'empty_response',
+        );
+      }
+      final content =
+          (candidates.first as Map<String, dynamic>)['content']
+              as Map<String, dynamic>?;
+      final parts = (content?['parts'] as List?) ?? const [];
+      var rawText = parts.isEmpty
+          ? ''
+          : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
+      rawText = rawText.trim();
+      if (rawText.startsWith('```')) {
+        rawText = rawText
+            .replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '')
+            .replaceFirst(RegExp(r'\s*```$'), '')
+            .trim();
+      }
+      if (rawText.isEmpty) {
+        throw const AppFailure(
+          'Gemini API returned empty JSON text.',
+          code: 'empty_text',
+        );
+      }
+      final decodedLayout = jsonDecode(rawText) as Map<String, dynamic>;
+      final layoutJson =
+          (decodedLayout['layout'] as Map<String, dynamic>?) ?? decodedLayout;
+      final parsed = PageLayout.fromJson(layoutJson);
+      if (parsed.blocks.isEmpty) {
+        throw const AppFailure(
+          'Gemini JSON contained zero blocks.',
+          code: 'empty_blocks',
+        );
+      }
+      return parsed;
     }
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    final candidates = (data['candidates'] as List?) ?? const [];
-    if (candidates.isEmpty) {
-      throw const AppFailure('Gemini API returned no candidates.', code: 'empty_response');
-    }
-    final content = (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
-    final parts = (content?['parts'] as List?) ?? const [];
-    var rawText = parts.isEmpty
-        ? ''
-        : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
-    rawText = rawText.trim();
-    if (rawText.startsWith('```')) {
-      rawText = rawText
-          .replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '')
-          .replaceFirst(RegExp(r'\s*```$'), '')
-          .trim();
-    }
-    if (rawText.isEmpty) {
-      throw const AppFailure('Gemini API returned empty JSON text.', code: 'empty_text');
-    }
-    final decodedLayout = jsonDecode(rawText) as Map<String, dynamic>;
-    final layoutJson =
-        (decodedLayout['layout'] as Map<String, dynamic>?) ?? decodedLayout;
-    final parsed = PageLayout.fromJson(layoutJson);
-    if (parsed.blocks.isEmpty) {
-      throw const AppFailure('Gemini JSON contained zero blocks.', code: 'empty_blocks');
-    }
-    return parsed;
+    throw lastFailure ??
+        const AppFailure('No active Gemini model responded.', code: 'no_model');
   }
 }

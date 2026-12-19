@@ -18,7 +18,14 @@ class AppConstants {
   static const Duration ocrRequestTimeout = Duration(seconds: 90);
 
   // Configurable Gemini model ID (never hardcoded in logic; editable in Settings)
-  static const String defaultGeminiModel = 'gemini-2.5-flash';
+  static const String defaultGeminiModel = 'gemini-3.5-flash';
+
+  // Automatic fallback chain if a saved/selected model ID returns HTTP 404
+  static const List<String> fallbackGeminiModels = [
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
+  ];
 
   // Optional build-time Gemini API key injected via GitHub Actions Secret
   // (--dart-define=GEMINI_API_KEY=...). Never hardcoded in source code.

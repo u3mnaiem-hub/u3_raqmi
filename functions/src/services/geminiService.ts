@@ -16,7 +16,7 @@ export async function runGeminiOcr(req: GeminiOcrRequest): Promise<unknown> {
     );
   }
 
-  const modelId = req.modelId || process.env.DEFAULT_GEMINI_MODEL || "gemini-2.5-pro";
+  const modelId = req.modelId || process.env.DEFAULT_GEMINI_MODEL || "gemini-3.5-flash";
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({
     model: modelId,
