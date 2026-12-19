@@ -7,7 +7,7 @@ import '../../../l10n/app_localizations.dart';
 
 final appLocaleProvider = StateProvider<Locale>((ref) => const Locale('ar'));
 final appThemeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
-final highAccuracyModeProvider = StateProvider<bool>((ref) => true);
+final highAccuracyModeProvider = StateProvider<bool>((ref) => false);
 final preserveLineBreaksProvider = StateProvider<bool>((ref) => true);
 
 class SettingsScreen extends ConsumerStatefulWidget {

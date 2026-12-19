@@ -69,11 +69,27 @@ class GeminiOcrEngine implements OcrEngine {
     required OcrRequestContext context,
     PageLayout? previousLayout,
   }) async {
-    final baseUrl =
-        await keyStorage.readBackendUrl() ?? AppConstants.defaultBackendBaseUrl;
+    final storedUrl = await keyStorage.readBackendUrl();
+    final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
+        ? AppConstants.defaultBackendBaseUrl
+        : storedUrl.trim();
     final modelId =
         await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
     final byoKey = await keyStorage.readGeminiApiKey();
+
+    final hasCustomBackend = !baseUrl.contains('YOUR_PROJECT_ID');
+
+    // Direct mode (NO Firebase required!): if the user entered a Gemini API key
+    // in Settings and did not configure a Firebase backend URL, call the
+    // official Gemini REST API directly from the device.
+    if (!hasCustomBackend && byoKey != null && byoKey.isNotEmpty) {
+      return _invokeGeminiDirect(
+        apiKey: byoKey,
+        modelId: modelId,
+        imageBytes: imageBytes,
+        prompt: prompt,
+      );
+    }
 
     final uri = Uri.parse('$baseUrl$endpoint');
     final body = {
@@ -108,6 +124,67 @@ class GeminiOcrEngine implements OcrEngine {
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     final layoutJson =
         (decoded['layout'] as Map<String, dynamic>?) ?? decoded;
+    return PageLayout.fromJson(layoutJson);
+  }
+
+  Future<PageLayout> _invokeGeminiDirect({
+    required String apiKey,
+    required String modelId,
+    required Uint8List imageBytes,
+    required String prompt,
+  }) async {
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey',
+    );
+    final payload = {
+      'contents': [
+        {
+          'parts': [
+            {'text': prompt},
+            {
+              'inline_data': {
+                'mime_type': 'image/jpeg',
+                'data': base64Encode(imageBytes),
+              },
+            },
+          ],
+        },
+      ],
+      'generationConfig': {
+        'temperature': 0,
+        'responseMimeType': 'application/json',
+      },
+    };
+
+    final response = await _client
+        .post(
+          uri,
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(AppConstants.ocrRequestTimeout);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AppFailure(
+        'Gemini API returned HTTP ${response.statusCode}: ${response.body}',
+        code: 'gemini_http_${response.statusCode}',
+      );
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final candidates = (data['candidates'] as List?) ?? const [];
+    if (candidates.isEmpty) {
+      throw const AppFailure('Gemini API returned no candidates.', code: 'empty_response');
+    }
+    final content = (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
+    final parts = (content?['parts'] as List?) ?? const [];
+    final rawText = parts.isEmpty ? '' : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
+    if (rawText.trim().isEmpty) {
+      throw const AppFailure('Gemini API returned empty JSON text.', code: 'empty_text');
+    }
+    final decodedLayout = jsonDecode(rawText) as Map<String, dynamic>;
+    final layoutJson =
+        (decodedLayout['layout'] as Map<String, dynamic>?) ?? decodedLayout;
     return PageLayout.fromJson(layoutJson);
   }
 }

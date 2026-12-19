@@ -108,13 +108,17 @@ class OcrPipelineService {
       layout = pass2Result.layout;
       checkCancel();
 
-      // Pass 3: Optional Cloud Vision cross-check
+      // Pass 3: Optional Cloud Vision cross-check (never discards Gemini if Vision isn't configured)
       CloudVisionResult? visionRes;
       if (highAccuracyMode) {
-        onProgress?.call(const OcrPipelineProgress(stageLabel: 'Pass 3: Cross-checking with Cloud Vision…', fraction: 0.80));
-        visionRes = await _withRetry(() => visionVerifier.verify(prepared.enhancedBytes));
-        layout = visionVerifier.crossCheck(layout, visionRes);
-        checkCancel();
+        try {
+          onProgress?.call(const OcrPipelineProgress(stageLabel: 'Pass 3: Cross-checking with Cloud Vision…', fraction: 0.80));
+          visionRes = await _withRetry(() => visionVerifier.verify(prepared.enhancedBytes));
+          layout = visionVerifier.crossCheck(layout, visionRes);
+          checkCancel();
+        } catch (_) {
+          // Keep Gemini Pass 1+2 result if Cloud Vision backend/key is unavailable.
+        }
       }
 
       // Post-validation (retry once if invalid)
