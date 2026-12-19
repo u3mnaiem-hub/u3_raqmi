@@ -51,7 +51,7 @@ function splitByScript(text: string, defaultDir: "rtl" | "ltr"): ScriptRun[] {
   for (const ch of Array.from(text)) {
     const isAr = ARABIC_CHAR_RE.test(ch);
     const isLat = LATIN_CHAR_RE.test(ch);
-    const charRtl = isAr ? true : isLat ? false : currentRtl ?? defaultDir === "rtl";
+    const charRtl: boolean = isAr ? true : isLat ? false : (currentRtl ?? defaultDir === "rtl");
 
     if (currentRtl === null) {
       currentRtl = charRtl;
@@ -232,6 +232,7 @@ export async function generateDocxBuffer(
             bidirectional: isRtl,
             alignment: mapAlignment(block.alignment, isRtl),
             frame: {
+              type: "absolute",
               position: { x: xTwips, y: yTwips },
               width: wTwips,
               height: hTwips,
@@ -294,7 +295,6 @@ export async function generateDocxBuffer(
     sections: [
       {
         properties: {
-          bidi: true,
           page: {
             size: {
               width: pageWidthTwips,
