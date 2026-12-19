@@ -162,10 +162,11 @@ class OcrPipelineService {
           onProgress?.call(
             const OcrPipelineProgress(stageLabel: 'المرحلة 3: مقارنة Cloud Vision…', fraction: 0.80),
           );
-          visionRes = await _withRetry(
+          final v = await _withRetry(
             () => visionVerifier.verify(prepared.enhancedBytes),
           );
-          layout = visionVerifier.crossCheck(layout, visionRes);
+          visionRes = v;
+          layout = visionVerifier.crossCheck(layout, v);
           checkCancel();
         } catch (_) {
           // Keep Gemini Pass 1+2 result if Cloud Vision is unavailable.
