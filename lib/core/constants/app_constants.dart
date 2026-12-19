@@ -1,0 +1,28 @@
+class AppConstants {
+  static const String appNameAr = 'رقمي';
+  static const String appNameEn = 'U3 Raqmi';
+
+  // Image preparation thresholds (Section 3)
+  static const int minLongEdgePx = 2400;
+  static const int maxLongEdgePx = 3200;
+  static const int enhancedJpegQuality = 92;
+
+  // Tiling parameters for dense/large pages
+  static const double tileOverlapFraction = 0.125; // 12.5% overlap
+  static const int tileTriggerPixelCount = 7500000; // ~7.5 MP
+
+  // OCR pipeline defaults
+  static const double wordConfidenceThreshold = 0.78;
+  static const int maxOcrConcurrency = 2;
+  static const int maxOcrRetries = 3;
+  static const Duration ocrRequestTimeout = Duration(seconds: 90);
+
+  // Configurable Gemini model ID (never hardcoded in logic; editable in Settings)
+  static const String defaultGeminiModel = 'gemini-2.5-pro';
+
+  // Placeholder Firebase Cloud Functions base URL (configure in Settings or --dart-define)
+  static const String defaultBackendBaseUrl = String.fromEnvironment(
+    'RAQMI_BACKEND_URL',
+    defaultValue: 'https://us-central1-YOUR_PROJECT_ID.cloudfunctions.net',
+  );
+}

@@ -1,0 +1,30 @@
+import 'package:go_router/go_router.dart';
+
+import '../features/capture/presentation/capture_screen.dart';
+import '../features/documents/presentation/home_screen.dart';
+import '../features/review/presentation/review_screen.dart';
+import '../features/settings/presentation/settings_screen.dart';
+
+final appRouter = GoRouter(
+  initialLocation: '/',
+  routes: [
+    GoRoute(
+      path: '/',
+      builder: (_, __) => const HomeScreen(),
+    ),
+    GoRoute(
+      path: '/capture',
+      builder: (_, __) => const CaptureScreen(),
+    ),
+    GoRoute(
+      path: '/review/:id',
+      builder: (_, state) => ReviewScreen(
+        documentId: state.pathParameters['id'] ?? '',
+      ),
+    ),
+    GoRoute(
+      path: '/settings',
+      builder: (_, __) => const SettingsScreen(),
+    ),
+  ],
+);

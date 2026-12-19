@@ -1,0 +1,71 @@
+name: u3_raqmi
+description: "U3 Raqmi (رقمي) — High-accuracy Arabic & English handwritten/printed document OCR with layout preservation."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.19.0
+
+  # State management & routing
+  flutter_riverpod: ^2.5.1
+  go_router: ^14.2.0
+
+  # Local persistence (SQLite via Drift)
+  drift: ^2.19.1
+  sqlite3_flutter_libs: ^0.5.24
+  path_provider: ^2.1.4
+  path: ^1.9.0
+
+  # Secure storage for optional BYO API keys
+  flutter_secure_storage: ^9.2.2
+
+  # UI & Fonts
+  google_fonts: ^6.2.1
+  cupertino_icons: ^1.0.8
+
+  # Camera, Image & File picking
+  camera: ^0.11.0+2
+  image_picker: ^1.1.2
+  file_picker: ^8.0.6
+  image: ^4.2.0
+
+  # Networking & Backend
+  http: ^1.2.2
+  crypto: ^3.0.3
+  uuid: ^4.4.2
+
+  # Export & Sharing
+  pdf: ^3.11.1
+  printing: ^5.13.1
+  archive: ^3.6.1
+  share_plus: ^10.0.0
+  open_filex: ^4.4.0
+
+  # Offline OCR fallback (Tesseract ara+eng only; NOT ML Kit)
+  flutter_tesseract_ocr: ^0.4.26
+
+  # Background tasks
+  workmanager: ^0.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  drift_dev: ^2.19.1
+  build_runner: ^2.4.11
+
+flutter:
+  uses-material-design: true
+  generate: true
+
+  assets:
+    - assets/fonts/
+    - assets/tessdata/
