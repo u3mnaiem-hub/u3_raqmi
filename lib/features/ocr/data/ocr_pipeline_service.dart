@@ -147,20 +147,31 @@ class OcrPipelineService {
       );
       checkCancel();
 
-      // Pass 2: Verify uncertain & dot-sensitive words
-      onProgress?.call(
-        const OcrPipelineProgress(stageLabel: 'المرحلة 2: تدقيق النقاط والكلمات…', fraction: 0.60),
-      );
+      // Pass 2: Verify uncertain & dot-sensitive words (if Pass 2 fails, KEEP Pass 1!)
       var layout = pass1Result.layout;
-      final pass2Result = await _withRetry(
-        () => primaryEngine.runPass2Verify(
-          imageBytes: prepared.enhancedBytes,
-          pass1Layout: layout,
-          context: enrichedCtx,
-        ),
-      );
-      layout = pass2Result.layout;
-      checkCancel();
+      if (layout.uncertainWords.isNotEmpty) {
+        try {
+          onProgress?.call(
+            const OcrPipelineProgress(
+              stageLabel: 'المرحلة 2: تدقيق النقاط والكلمات غير المؤكدة…',
+              fraction: 0.60,
+            ),
+          );
+          final pass2Result = await _withRetry(
+            () => primaryEngine.runPass2Verify(
+              imageBytes: prepared.enhancedBytes,
+              pass1Layout: layout,
+              context: enrichedCtx,
+            ),
+          );
+          if (pass2Result.layout.blocks.isNotEmpty) {
+            layout = pass2Result.layout;
+          }
+          checkCancel();
+        } catch (_) {
+          // Keep verified Pass 1 result rather than discarding it.
+        }
+      }
 
       // Pass 3: Optional Cloud Vision cross-check
       CloudVisionResult? visionRes;
@@ -187,14 +198,20 @@ class OcrPipelineService {
         cloudVisionFullText: visionRes?.fullText,
       );
       if (!validation.isValid) {
-        onProgress?.call(
-          const OcrPipelineProgress(stageLabel: 'إعادة التحقق من التخطيط…', fraction: 0.88),
-        );
-        final retryPass1 = await primaryEngine.runPass1(
-          imageBytes: prepared.enhancedBytes,
-          context: enrichedCtx,
-        );
-        layout = retryPass1.layout;
+        try {
+          onProgress?.call(
+            const OcrPipelineProgress(stageLabel: 'إعادة التحقق من التخطيط…', fraction: 0.88),
+          );
+          final retryPass1 = await primaryEngine.runPass1(
+            imageBytes: prepared.enhancedBytes,
+            context: enrichedCtx,
+          );
+          if (retryPass1.layout.blocks.isNotEmpty) {
+            layout = retryPass1.layout;
+          }
+        } catch (_) {
+          // Keep existing Gemini layout if retry fails.
+        }
       }
 
       final scored = _scorer.scorePage(
@@ -210,11 +227,12 @@ class OcrPipelineService {
         const OcrPipelineProgress(stageLabel: 'تم بنجاح', fraction: 1.0),
       );
       return scored;
-    } catch (_) {
-      // Automatic fallback to built-in offline engine if cloud call fails.
+    } catch (e) {
+      // Automatic fallback to built-in offline engine if cloud call fails,
+      // surfacing the reason in progress so it is never silently hidden.
       onProgress?.call(
-        const OcrPipelineProgress(
-          stageLabel: 'التبديل التلقائي للمحرك المحلي (بدون إنترنت)…',
+        OcrPipelineProgress(
+          stageLabel: 'تعذر الاتصال بـ Gemini ($e) — التبديل للمحرك المحلي…',
           fraction: 0.80,
           isLowAccuracyOffline: true,
         ),

@@ -36,16 +36,21 @@ class GeminiOcrEngine implements OcrEngine {
     return null;
   }
 
+  bool _isRealBackendUrl(String url) {
+    final trimmed = url.trim();
+    return (trimmed.startsWith('https://') || trimmed.startsWith('http://')) &&
+        !trimmed.contains('YOUR_PROJECT_ID');
+  }
+
   /// Returns true ONLY when the user or deployment actually configured either
   /// a real Firebase backend URL or a Gemini API key. Prevents wasting time
-  /// calling a placeholder URL when running in zero-setup offline mode!
+  /// calling a placeholder/empty URL when running in zero-setup offline mode!
   Future<bool> isConfigured() async {
     final storedUrl = await keyStorage.readBackendUrl();
     final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
         ? AppConstants.defaultBackendBaseUrl
         : storedUrl.trim();
-    final hasCustomBackend =
-        baseUrl.isNotEmpty && !baseUrl.contains('YOUR_PROJECT_ID');
+    final hasCustomBackend = _isRealBackendUrl(baseUrl);
     final key = await _effectiveGeminiKey();
     return hasCustomBackend || (key != null && key.isNotEmpty);
   }
@@ -100,11 +105,11 @@ class GeminiOcrEngine implements OcrEngine {
         await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
     final byoKey = await _effectiveGeminiKey();
 
-    final hasCustomBackend = !baseUrl.contains('YOUR_PROJECT_ID');
+    final hasCustomBackend = _isRealBackendUrl(baseUrl);
 
-    // Direct mode (NO Firebase required!): if the user entered a Gemini API key
-    // in Settings and did not configure a Firebase backend URL, call the
-    // official Gemini REST API directly from the device.
+    // Direct mode (NO Firebase required!): if a Gemini API key is available
+    // (either from Settings or build-time secret) and no Firebase proxy URL is
+    // configured, call the official Gemini REST API directly from the phone.
     if (!hasCustomBackend && byoKey != null && byoKey.isNotEmpty) {
       return _invokeGeminiDirect(
         apiKey: byoKey,
@@ -201,13 +206,26 @@ class GeminiOcrEngine implements OcrEngine {
     }
     final content = (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
     final parts = (content?['parts'] as List?) ?? const [];
-    final rawText = parts.isEmpty ? '' : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
-    if (rawText.trim().isEmpty) {
+    var rawText = parts.isEmpty
+        ? ''
+        : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
+    rawText = rawText.trim();
+    if (rawText.startsWith('```')) {
+      rawText = rawText
+          .replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '')
+          .replaceFirst(RegExp(r'\s*```$'), '')
+          .trim();
+    }
+    if (rawText.isEmpty) {
       throw const AppFailure('Gemini API returned empty JSON text.', code: 'empty_text');
     }
     final decodedLayout = jsonDecode(rawText) as Map<String, dynamic>;
     final layoutJson =
         (decodedLayout['layout'] as Map<String, dynamic>?) ?? decodedLayout;
-    return PageLayout.fromJson(layoutJson);
+    final parsed = PageLayout.fromJson(layoutJson);
+    if (parsed.blocks.isEmpty) {
+      throw const AppFailure('Gemini JSON contained zero blocks.', code: 'empty_blocks');
+    }
+    return parsed;
   }
 }

@@ -36,8 +36,9 @@ class ExportService {
     final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
         ? AppConstants.defaultBackendBaseUrl
         : storedUrl.trim();
-    final hasCustomBackend =
-        baseUrl.isNotEmpty && !baseUrl.contains('YOUR_PROJECT_ID');
+    final hasCustomBackend = (baseUrl.startsWith('https://') ||
+            baseUrl.startsWith('http://')) &&
+        !baseUrl.contains('YOUR_PROJECT_ID');
 
     Uint8List bytes;
     if (hasCustomBackend) {
