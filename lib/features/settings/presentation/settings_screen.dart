@@ -22,7 +22,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _geminiKeyCtrl = TextEditingController();
   final _visionKeyCtrl = TextEditingController();
   final _backendUrlCtrl = TextEditingController();
-  final _modelCtrl = TextEditingController(text: AppConstants.defaultGeminiModel);
+  final _modelCtrl =
+      TextEditingController(text: AppConstants.defaultGeminiModel);
 
   @override
   void initState() {
@@ -33,8 +34,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _load() async {
     _geminiKeyCtrl.text = await _storage.readGeminiApiKey() ?? '';
     _visionKeyCtrl.text = await _storage.readVisionApiKey() ?? '';
-    _backendUrlCtrl.text =
-        await _storage.readBackendUrl() ?? AppConstants.defaultBackendBaseUrl;
+    _backendUrlCtrl.text = await _storage.readBackendUrl() ?? '';
     _modelCtrl.text =
         await _storage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
     if (mounted) setState(() {});
@@ -47,7 +47,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await _storage.writeGeminiModel(_modelCtrl.text);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Saved securely')),
+        const SnackBar(content: Text('تم الحفظ بأمان')),
       );
     }
   }
@@ -65,6 +65,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final locale = ref.watch(appLocaleProvider);
+    final isAr = locale.languageCode == 'ar';
     final themeMode = ref.watch(appThemeModeProvider);
     final highAcc = ref.watch(highAccuracyModeProvider);
     final preserveBreaks = ref.watch(preserveLineBreaksProvider);
@@ -74,17 +75,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          SwitchListTile(
-            title: Text(l10n.highAccuracyMode),
-            subtitle: Text(l10n.highAccuracyModeDesc),
-            value: highAcc,
-            onChanged: (v) => ref.read(highAccuracyModeProvider.notifier).state = v,
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.offline_bolt_outlined, color: Colors.green),
+              title: Text(
+                isAr
+                    ? 'الوضع المجاني المدمج مفعّل تلقائياً'
+                    : 'Built-in free offline OCR active',
+              ),
+              subtitle: Text(
+                isAr
+                    ? 'يعمل التطبيق بدون إنترنت وبدون اشتراكات أو مفاتيح (عربي + إنجليزي) مع تصدير Word و PDF وصورة.'
+                    : 'Works offline with zero API keys or subscriptions (Arabic + English) with Word, PDF & Image export.',
+              ),
+            ),
           ),
-          SwitchListTile(
-            title: Text(l10n.preserveLineBreaks),
-            value: preserveBreaks,
-            onChanged: (v) => ref.read(preserveLineBreaksProvider.notifier).state = v,
-          ),
+          const SizedBox(height: 12),
           ListTile(
             title: Text(l10n.language),
             trailing: SegmentedButton<String>(
@@ -104,12 +110,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ButtonSegment(
                   value: ThemeMode.light,
                   icon: const Icon(Icons.light_mode_outlined),
-                  label: Text(locale.languageCode == 'ar' ? 'نهاري' : 'Light'),
+                  label: Text(isAr ? 'نهاري' : 'Light'),
                 ),
                 ButtonSegment(
                   value: ThemeMode.dark,
                   icon: const Icon(Icons.dark_mode_outlined),
-                  label: Text(locale.languageCode == 'ar' ? 'ليلي' : 'Dark'),
+                  label: Text(isAr ? 'ليلي' : 'Dark'),
                 ),
               ],
               selected: {
@@ -119,44 +125,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ref.read(appThemeModeProvider.notifier).state = s.first,
             ),
           ),
-          const Divider(height: 32),
-          TextField(
-            controller: _modelCtrl,
-            decoration: InputDecoration(
-              labelText: l10n.primaryModel,
-              border: const OutlineInputBorder(),
-            ),
+          SwitchListTile(
+            title: Text(l10n.preserveLineBreaks),
+            value: preserveBreaks,
+            onChanged: (v) =>
+                ref.read(preserveLineBreaksProvider.notifier).state = v,
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _backendUrlCtrl,
-            decoration: InputDecoration(
-              labelText: l10n.backendUrl,
-              border: const OutlineInputBorder(),
+          const Divider(height: 28),
+          ExpansionTile(
+            leading: const Icon(Icons.tune_outlined),
+            title: Text(
+              isAr
+                  ? 'خيارات متقدمة اختيارية (ذكاء اصطناعي سحابي)'
+                  : 'Optional advanced AI cloud settings',
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _geminiKeyCtrl,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: l10n.geminiApiKey,
-              border: const OutlineInputBorder(),
+            subtitle: Text(
+              isAr
+                  ? 'غير مطلوبة للتشغيل — فقط لمن يريد ربط مفتاح Gemini للخط اليدوي الصعب'
+                  : 'Not required — optional Gemini/Firebase keys for cursive handwriting',
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _visionKeyCtrl,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: l10n.visionApiKey,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _saveKeys,
-            child: Text(l10n.save),
+            childrenPadding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+            children: [
+              SwitchListTile(
+                title: Text(l10n.highAccuracyMode),
+                subtitle: Text(l10n.highAccuracyModeDesc),
+                value: highAcc,
+                onChanged: (v) =>
+                    ref.read(highAccuracyModeProvider.notifier).state = v,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _geminiKeyCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: l10n.geminiApiKey,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _modelCtrl,
+                decoration: InputDecoration(
+                  labelText: l10n.primaryModel,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _backendUrlCtrl,
+                decoration: InputDecoration(
+                  labelText: l10n.backendUrl,
+                  hintText: 'https://us-central1-your-project.cloudfunctions.net',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _visionKeyCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: l10n.visionApiKey,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _saveKeys,
+                  child: Text(l10n.save),
+                ),
+              ),
+            ],
           ),
         ],
       ),

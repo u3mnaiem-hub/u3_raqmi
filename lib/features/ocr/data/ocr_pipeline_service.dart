@@ -9,6 +9,7 @@ import '../domain/confidence_scorer.dart';
 import '../domain/ocr_engine.dart';
 import '../domain/ocr_validator.dart';
 import 'cloud_vision_engine.dart';
+import 'gemini_ocr_engine.dart';
 
 class OcrPipelineProgress {
   const OcrPipelineProgress({
@@ -53,22 +54,36 @@ class OcrPipelineService {
   }) async {
     void checkCancel() {
       if (isCancelled?.call() == true) {
-        throw StateError('OCR cancelled by user.');
+        throw StateError('تم إلغاء التحويل.');
       }
     }
 
-    onProgress?.call(const OcrPipelineProgress(stageLabel: 'Preparing image…', fraction: 0.10));
+    onProgress?.call(
+      const OcrPipelineProgress(stageLabel: 'جاري تجهيز وتحسين الصورة…', fraction: 0.15),
+    );
     final prepared = await _preprocessor.prepareForAiOcr(
       originalPath: originalImagePath,
       outputPath: enhancedOutputPath,
     );
     checkCancel();
 
-    // Check hash cache first.
-    final engineKey = highAccuracyMode ? 'gemini+vision' : 'gemini';
+    // Check if cloud AI (Gemini/Firebase) is actually configured.
+    // If NOT configured, skip cloud immediately (0ms wait!) and run the bundled
+    // offline Arabic+English engine so the app works out-of-the-box with ZERO keys!
+    final bool useCloudAi = primaryEngine is GeminiOcrEngine
+        ? await (primaryEngine as GeminiOcrEngine).isConfigured()
+        : !primaryEngine.isOfflineFallback;
+
+    final langKey = context.expectedLanguages.join('+');
+    final engineKey = useCloudAi
+        ? (highAccuracyMode ? 'gemini+vision:$langKey' : 'gemini:$langKey')
+        : 'offline_tess:$langKey';
+
     final cached = await database.readCachedLayout(prepared.imageHash, engineKey);
     if (cached != null) {
-      onProgress?.call(const OcrPipelineProgress(stageLabel: 'Loaded from cache', fraction: 1.0));
+      onProgress?.call(
+        const OcrPipelineProgress(stageLabel: 'تم التحميل من الذاكرة', fraction: 1.0),
+      );
       return cached;
     }
 
@@ -84,10 +99,40 @@ class OcrPipelineService {
       handwritingMode: context.handwritingMode,
     );
 
+    if (!useCloudAi) {
+      onProgress?.call(
+        const OcrPipelineProgress(
+          stageLabel: 'جاري استخراج النص محلياً (عربي + إنجليزي)…',
+          fraction: 0.55,
+          isLowAccuracyOffline: true,
+        ),
+      );
+      final offlineRes = await offlineEngine.runPass1(
+        imageBytes: prepared.enhancedBytes,
+        context: enrichedCtx,
+      );
+      checkCancel();
+      final scored = _scorer.scorePage(
+        offlineRes.layout,
+        regionQualityScore: prepared.regionQualityScore,
+      );
+      await database.writeCachedLayout(
+        imageHash: prepared.imageHash,
+        engine: engineKey,
+        layout: scored,
+      );
+      onProgress?.call(
+        const OcrPipelineProgress(stageLabel: 'تم بنجاح', fraction: 1.0),
+      );
+      return scored;
+    }
+
     try {
-      // Pass 1: Transcribe + Layout (with exponential backoff retry)
-      onProgress?.call(const OcrPipelineProgress(stageLabel: 'Pass 1: Transcribing…', fraction: 0.30));
-      var pass1Result = await _withRetry(
+      // Pass 1: Transcribe + Layout
+      onProgress?.call(
+        const OcrPipelineProgress(stageLabel: 'المرحلة 1: استخراج النص والتخطيط…', fraction: 0.30),
+      );
+      final pass1Result = await _withRetry(
         () => primaryEngine.runPass1(
           imageBytes: prepared.enhancedBytes,
           context: enrichedCtx,
@@ -96,7 +141,9 @@ class OcrPipelineService {
       checkCancel();
 
       // Pass 2: Verify uncertain & dot-sensitive words
-      onProgress?.call(const OcrPipelineProgress(stageLabel: 'Pass 2: Verifying dots & words…', fraction: 0.60));
+      onProgress?.call(
+        const OcrPipelineProgress(stageLabel: 'المرحلة 2: تدقيق النقاط والكلمات…', fraction: 0.60),
+      );
       var layout = pass1Result.layout;
       final pass2Result = await _withRetry(
         () => primaryEngine.runPass2Verify(
@@ -108,16 +155,20 @@ class OcrPipelineService {
       layout = pass2Result.layout;
       checkCancel();
 
-      // Pass 3: Optional Cloud Vision cross-check (never discards Gemini if Vision isn't configured)
+      // Pass 3: Optional Cloud Vision cross-check
       CloudVisionResult? visionRes;
       if (highAccuracyMode) {
         try {
-          onProgress?.call(const OcrPipelineProgress(stageLabel: 'Pass 3: Cross-checking with Cloud Vision…', fraction: 0.80));
-          visionRes = await _withRetry(() => visionVerifier.verify(prepared.enhancedBytes));
+          onProgress?.call(
+            const OcrPipelineProgress(stageLabel: 'المرحلة 3: مقارنة Cloud Vision…', fraction: 0.80),
+          );
+          visionRes = await _withRetry(
+            () => visionVerifier.verify(prepared.enhancedBytes),
+          );
           layout = visionVerifier.crossCheck(layout, visionRes);
           checkCancel();
         } catch (_) {
-          // Keep Gemini Pass 1+2 result if Cloud Vision backend/key is unavailable.
+          // Keep Gemini Pass 1+2 result if Cloud Vision is unavailable.
         }
       }
 
@@ -128,7 +179,9 @@ class OcrPipelineService {
         cloudVisionFullText: visionRes?.fullText,
       );
       if (!validation.isValid) {
-        onProgress?.call(const OcrPipelineProgress(stageLabel: 'Re-validating layout…', fraction: 0.88));
+        onProgress?.call(
+          const OcrPipelineProgress(stageLabel: 'إعادة التحقق من التخطيط…', fraction: 0.88),
+        );
         final retryPass1 = await primaryEngine.runPass1(
           imageBytes: prepared.enhancedBytes,
           context: enrichedCtx,
@@ -145,14 +198,16 @@ class OcrPipelineService {
         engine: engineKey,
         layout: scored,
       );
-      onProgress?.call(const OcrPipelineProgress(stageLabel: 'Done', fraction: 1.0));
+      onProgress?.call(
+        const OcrPipelineProgress(stageLabel: 'تم بنجاح', fraction: 1.0),
+      );
       return scored;
     } catch (_) {
-      // Offline fallback: Tesseract (ara+eng), clearly labeled low accuracy
+      // Automatic fallback to built-in offline engine if cloud call fails.
       onProgress?.call(
         const OcrPipelineProgress(
-          stageLabel: 'Offline Tesseract fallback (low accuracy)…',
-          fraction: 0.85,
+          stageLabel: 'التبديل التلقائي للمحرك المحلي (بدون إنترنت)…',
+          fraction: 0.80,
           isLowAccuracyOffline: true,
         ),
       );
@@ -171,7 +226,7 @@ class OcrPipelineService {
         return await action();
       } catch (e) {
         lastError = e;
-        final delayMs = (math.pow(2, attempt) * 600).round();
+        final delayMs = (math.pow(2, attempt) * 500).round();
         await Future<void>.delayed(Duration(milliseconds: delayMs));
       }
     }

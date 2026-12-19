@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/security/secure_key_storage.dart';
@@ -18,6 +19,7 @@ import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
 import '../../ocr/data/tesseract_offline_engine.dart';
 import '../../ocr/domain/ocr_engine.dart';
+import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../domain/quality_metrics.dart';
 
@@ -30,26 +32,38 @@ class CaptureScreen extends ConsumerStatefulWidget {
 
 class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   final ImagePicker _picker = ImagePicker();
+  final ImagePreprocessor _preprocessor = ImagePreprocessor();
   final List<String> _pages = [];
+
   bool _isProcessing = false;
   bool _cancelled = false;
   String _progressLabel = '';
   double _progressValue = 0.0;
+  String _selectedLangMode = 'ar+en'; // 'ar+en' | 'ar' | 'en'
+  DocumentTypeHint _docType = DocumentTypeHint.mixed;
+  FrameQualityMetrics? _lastQuality;
 
-  final FrameQualityMetrics _quality = const FrameQualityMetrics(
-    sharpnessScore: 0.82,
-    glareFraction: 0.02,
-    shadowContrastScore: 0.18,
-    tiltDegrees: 1.5,
-  );
+  Future<void> _analyzeLatest(String imagePath) async {
+    try {
+      final q = await _preprocessor.analyzeImageQuality(imagePath);
+      if (mounted) setState(() => _lastQuality = q);
+    } catch (_) {}
+  }
 
-  Future<void> _captureFromCamera() async {
+  Future<void> _captureFromCamera({int? replaceIndex}) async {
     final file = await _picker.pickImage(
       source: ImageSource.camera,
       imageQuality: 95,
     );
     if (file != null) {
-      setState(() => _pages.add(file.path));
+      setState(() {
+        if (replaceIndex != null && replaceIndex < _pages.length) {
+          _pages[replaceIndex] = file.path;
+        } else {
+          _pages.add(file.path);
+        }
+      });
+      await _analyzeLatest(file.path);
     }
   }
 
@@ -57,17 +71,62 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     final files = await _picker.pickMultiImage(imageQuality: 95);
     if (files.isNotEmpty) {
       setState(() => _pages.addAll(files.map((f) => f.path)));
+      await _analyzeLatest(files.last.path);
     }
   }
 
+  /// Imports a PDF and rasterizes its pages to high-DPI PNG images so OCR works
+  /// cleanly on PDF documents without crashing.
   Future<void> _pickPdf() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
     );
-    if (result != null && result.files.single.path != null) {
-      setState(() => _pages.add(result.files.single.path!));
+    final pdfPath = result?.files.single.path;
+    if (pdfPath == null) return;
+
+    setState(() {
+      _isProcessing = true;
+      _progressLabel = 'جاري تحويل صفحات الـ PDF إلى صور…';
+      _progressValue = 0.2;
+    });
+
+    try {
+      final pdfBytes = await File(pdfPath).readAsBytes();
+      final tempDir = await getTemporaryDirectory();
+      final imported = <String>[];
+      int pageNum = 0;
+      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 200)) {
+        pageNum++;
+        final pngBytes = await rasterPage.toPng();
+        final outFile = File(
+          '${tempDir.path}/pdf_page_${DateTime.now().millisecondsSinceEpoch}_$pageNum.png',
+        );
+        await outFile.writeAsBytes(pngBytes, flush: true);
+        imported.add(outFile.path);
+        if (pageNum >= 20) break; // Safety cap per import
+      }
+      if (!mounted) return;
+      setState(() {
+        _pages.addAll(imported);
+        _isProcessing = false;
+      });
+      if (imported.isNotEmpty) {
+        await _analyzeLatest(imported.last);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر قراءة ملف PDF: $e')),
+      );
     }
+  }
+
+  List<String> get _expectedLanguages {
+    if (_selectedLangMode == 'ar') return const ['ar'];
+    if (_selectedLangMode == 'en') return const ['en'];
+    return const ['ar', 'en'];
   }
 
   Future<void> _startOcr() async {
@@ -76,7 +135,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     setState(() {
       _isProcessing = true;
       _cancelled = false;
-      _progressLabel = 'Preparing…';
+      _progressLabel = 'جاري التحضير…';
       _progressValue = 0.05;
     });
 
@@ -101,12 +160,13 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
 
       final docRecord = DocumentRecord(
         id: docId,
-        title: 'مستند ${now.day}-${now.month} ${now.hour}:${now.minute.toString().padLeft(2, '0')}',
+        title:
+            'مستند ${now.day}/${now.month} - ${now.hour}:${now.minute.toString().padLeft(2, '0')}',
         createdAt: now,
         updatedAt: now,
         pageCount: _pages.length,
-        documentType: DocumentTypeHint.mixed,
-        expectedLanguages: const ['ar', 'en'],
+        documentType: _docType,
+        expectedLanguages: _expectedLanguages,
       );
       await db.saveDocument(docRecord);
 
@@ -122,8 +182,8 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
           originalImagePath: origCopyPath,
           enhancedOutputPath: enhancedPath,
           context: OcrRequestContext(
-            documentType: DocumentTypeHint.mixed,
-            expectedLanguages: const ['ar', 'en'],
+            documentType: _docType,
+            expectedLanguages: _expectedLanguages,
             preserveLineBreaks: preserveBreaks,
             handwritingMode: true,
           ),
@@ -165,7 +225,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       if (!mounted) return;
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('خطأ أثناء التحويل: $e')),
+        SnackBar(content: Text('خطأ أثناء استخراج النص: $e')),
       );
     }
   }
@@ -173,14 +233,22 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final issue = _quality.issues.isEmpty ? QualityIssue.none : _quality.issues.first;
-    final bannerText = switch (issue) {
-      QualityIssue.none => l10n.qualityGood,
-      QualityIssue.blur => l10n.qualityBlur,
-      QualityIssue.glare => l10n.qualityGlare,
-      QualityIssue.shadow => l10n.qualityShadow,
-      QualityIssue.tilt => l10n.qualityTilt,
-    };
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final quality = _lastQuality;
+    final issue = quality == null || quality.issues.isEmpty
+        ? QualityIssue.none
+        : quality.issues.first;
+    final bannerText = quality == null
+        ? (isAr
+            ? 'صوّر المستند أو اختر صورة من المعرض — يعمل بدون إنترنت وبدون مفاتيح'
+            : 'Capture or pick a page — works offline with zero API keys')
+        : switch (issue) {
+            QualityIssue.none => l10n.qualityGood,
+            QualityIssue.blur => l10n.qualityBlur,
+            QualityIssue.glare => l10n.qualityGlare,
+            QualityIssue.shadow => l10n.qualityShadow,
+            QualityIssue.tilt => l10n.qualityTilt,
+          };
 
     return Scaffold(
       appBar: AppBar(
@@ -198,25 +266,53 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         children: [
           Column(
             children: [
-              // Live quality meter banner
+              // Real image quality meter banner
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: _quality.isAcceptable
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                color: quality == null || quality.isAcceptable
                     ? Colors.green.withOpacity(0.14)
                     : Colors.orange.withOpacity(0.18),
                 child: Row(
                   children: [
                     Icon(
-                      _quality.isAcceptable
+                      quality == null || quality.isAcceptable
                           ? Icons.verified_outlined
                           : Icons.warning_amber_rounded,
-                      color: _quality.isAcceptable ? Colors.green : Colors.orange,
+                      color: quality == null || quality.isAcceptable
+                          ? Colors.green
+                          : Colors.orange,
                     ),
                     const SizedBox(width: 10),
                     Expanded(child: Text(bannerText)),
-                    Text('${(_quality.overallScore * 100).round()}%'),
+                    if (quality != null)
+                      Text('${(quality.overallScore * 100).round()}%'),
                   ],
+                ),
+              ),
+              // Language selector for OCR
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'ar+en',
+                      label: Text(isAr ? 'عربي + English' : 'Arabic + Eng'),
+                    ),
+                    ButtonSegment(
+                      value: 'ar',
+                      label: Text(isAr ? 'عربي فقط' : 'Arabic'),
+                    ),
+                    const ButtonSegment(
+                      value: 'en',
+                      label: Text('English'),
+                    ),
+                  ],
+                  selected: {_selectedLangMode},
+                  onSelectionChanged: (s) =>
+                      setState(() => _selectedLangMode = s.first),
                 ),
               ),
               Expanded(
@@ -227,7 +323,8 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.document_scanner_outlined, size: 76),
+                              const Icon(Icons.document_scanner_outlined,
+                                  size: 76),
                               const SizedBox(height: 16),
                               Text(
                                 l10n.appSubtitle,
@@ -252,26 +349,39 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                           child: ListTile(
                             leading: ClipRRect(
                               borderRadius: BorderRadius.circular(6),
-                              child: File(_pages[index]).existsSync() &&
-                                      !_pages[index].toLowerCase().endsWith('.pdf')
+                              child: File(_pages[index]).existsSync()
                                   ? Image.file(
                                       File(_pages[index]),
-                                      width: 40,
-                                      height: 52,
+                                      width: 44,
+                                      height: 56,
                                       fit: BoxFit.cover,
                                     )
-                                  : const Icon(Icons.picture_as_pdf_outlined),
+                                  : const Icon(Icons.image_outlined),
                             ),
-                            title: Text('صفحة ${index + 1}'),
+                            title: Text(
+                              isAr ? 'صفحة ${index + 1}' : 'Page ${index + 1}',
+                            ),
                             subtitle: Text(
                               _pages[index].split(RegExp(r'[\\/]')).last,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () =>
-                                  setState(() => _pages.removeAt(index)),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: l10n.retake,
+                                  icon: const Icon(Icons.refresh),
+                                  onPressed: () =>
+                                      _captureFromCamera(replaceIndex: index),
+                                ),
+                                IconButton(
+                                  tooltip: l10n.delete,
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () =>
+                                      setState(() => _pages.removeAt(index)),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -298,7 +408,8 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: _isProcessing ? null : _captureFromCamera,
+                              onPressed:
+                                  _isProcessing ? null : _captureFromCamera,
                               icon: const Icon(Icons.camera_alt),
                               label: Text(l10n.scanNewDocument),
                             ),

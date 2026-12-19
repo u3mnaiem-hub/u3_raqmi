@@ -27,6 +27,21 @@ class GeminiOcrEngine implements OcrEngine {
   @override
   bool get isOfflineFallback => false;
 
+  /// Returns true ONLY when the user or deployment actually configured either
+  /// a real Firebase backend URL or a Gemini API key. Prevents wasting time
+  /// calling a placeholder URL when running in zero-setup offline mode!
+  Future<bool> isConfigured() async {
+    final storedUrl = await keyStorage.readBackendUrl();
+    final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
+        ? AppConstants.defaultBackendBaseUrl
+        : storedUrl.trim();
+    final hasCustomBackend =
+        baseUrl.isNotEmpty && !baseUrl.contains('YOUR_PROJECT_ID');
+    final byoKey = await keyStorage.readGeminiApiKey();
+    final hasKey = byoKey != null && byoKey.trim().isNotEmpty;
+    return hasCustomBackend || hasKey;
+  }
+
   @override
   Future<OcrEngineResult> runPass1({
     required Uint8List imageBytes,

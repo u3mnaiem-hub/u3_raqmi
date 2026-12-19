@@ -11,8 +11,10 @@ import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 import 'dart_docx_fallback.dart';
 
-/// Exports documents to DOCX using the Firebase Cloud Functions `docx` library
-/// (highest RTL/bidi fidelity). Falls back to [DartDocxFallback] only when offline.
+/// Exports documents to DOCX:
+/// - Uses Firebase Cloud Functions (`docx` npm library) if configured.
+/// - Otherwise generates immediately (0ms delay!) offline via [DartDocxFallback]
+///   with full RTL/bidi support, tables, and Flow/Exact-position modes.
 class ExportService {
   ExportService({
     required this.keyStorage,
@@ -30,14 +32,31 @@ class ExportService {
     required List<PageLayout> pages,
     required ExportOptions options,
   }) async {
+    final storedUrl = await keyStorage.readBackendUrl();
+    final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
+        ? AppConstants.defaultBackendBaseUrl
+        : storedUrl.trim();
+    final hasCustomBackend =
+        baseUrl.isNotEmpty && !baseUrl.contains('YOUR_PROJECT_ID');
+
     Uint8List bytes;
-    try {
-      bytes = await _generateViaCloud(
-        documentTitle: documentTitle,
-        pages: pages,
-        options: options,
-      );
-    } catch (_) {
+    if (hasCustomBackend) {
+      try {
+        bytes = await _generateViaCloud(
+          baseUrl: baseUrl,
+          documentTitle: documentTitle,
+          pages: pages,
+          options: options,
+        );
+      } catch (_) {
+        bytes = _offlineFallback.generateMinimalDocx(
+          documentTitle: documentTitle,
+          pages: pages,
+          options: options,
+        );
+      }
+    } else {
+      // Zero-wait instant local DOCX generation (no Firebase needed!)
       bytes = _offlineFallback.generateMinimalDocx(
         documentTitle: documentTitle,
         pages: pages,
@@ -46,20 +65,21 @@ class ExportService {
     }
 
     final dir = await getApplicationDocumentsDirectory();
-    final safeName = documentTitle.replaceAll(RegExp(r'[^\w\u0600-\u06FF-]+'), '_');
-    final file = File('${dir.path}/${safeName}_${DateTime.now().millisecondsSinceEpoch}.docx');
+    final safeName =
+        documentTitle.replaceAll(RegExp(r'[^\w\u0600-\u06FF-]+'), '_');
+    final file = File(
+      '${dir.path}/${safeName}_${DateTime.now().millisecondsSinceEpoch}.docx',
+    );
     await file.writeAsBytes(bytes, flush: true);
     return file;
   }
 
   Future<Uint8List> _generateViaCloud({
+    required String baseUrl,
     required String documentTitle,
     required List<PageLayout> pages,
     required ExportOptions options,
   }) async {
-    final baseUrl =
-        await keyStorage.readBackendUrl() ?? AppConstants.defaultBackendBaseUrl;
-
     final response = await _client
         .post(
           Uri.parse('$baseUrl/exportDocx'),
@@ -73,7 +93,7 @@ class ExportService {
             'pages': pages.map((p) => p.toJson()).toList(),
           }),
         )
-        .timeout(const Duration(seconds: 60));
+        .timeout(const Duration(seconds: 45));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('Cloud DOCX export failed: HTTP ${response.statusCode}');

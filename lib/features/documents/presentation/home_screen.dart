@@ -12,6 +12,35 @@ import 'document_providers.dart';
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
+  Future<void> _deleteDoc(
+    BuildContext context,
+    WidgetRef ref,
+    DocumentRecord doc,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.delete),
+        content: Text(doc.title),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await ref.read(appDatabaseProvider).deleteDocument(doc.id);
+      ref.invalidate(documentsListProvider);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
@@ -67,7 +96,10 @@ class HomeScreen extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               itemCount: docs.length,
               separatorBuilder: (_, __) => const SizedBox(height: 12),
-              itemBuilder: (context, index) => _DocumentCard(doc: docs[index]),
+              itemBuilder: (context, index) => _DocumentCard(
+                doc: docs[index],
+                onDelete: () => _deleteDoc(context, ref, docs[index]),
+              ),
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -84,14 +116,16 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _DocumentCard extends StatelessWidget {
-  const _DocumentCard({required this.doc});
+  const _DocumentCard({required this.doc, required this.onDelete});
 
   final DocumentRecord doc;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final dateFmt = DateFormat.yMMMd(Localizations.localeOf(context).languageCode);
+    final dateFmt =
+        DateFormat.yMMMd(Localizations.localeOf(context).languageCode);
 
     return Card(
       child: InkWell(
@@ -137,13 +171,17 @@ class _DocumentCard extends StatelessWidget {
                     Text(
                       '${dateFmt.format(doc.updatedAt)} • ${l10n.pagesCount(doc.pageCount)}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right),
+              IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: onDelete,
+              ),
             ],
           ),
         ),

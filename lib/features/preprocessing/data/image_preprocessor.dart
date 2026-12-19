@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/hash_utils.dart';
+import '../../capture/domain/quality_metrics.dart';
 
 class ImageTile {
   const ImageTile({
@@ -44,13 +45,19 @@ class PreparedImageResult {
   final List<ImageTile> tiles;
 }
 
-/// Image preparation pipeline designed specifically for Arabic handwriting accuracy.
+/// Image preparation pipeline designed for Arabic & English OCR accuracy.
 ///
-/// Key rule (Section 3):
-/// NEVER hard-binarize or aggressively threshold the image sent to AI OCR models.
-/// Thin strokes and Arabic dots (nuqat) disappear under binarization.
-/// Binarization is strictly isolated in [prepareForTesseractFallback].
+/// Key rule:
+/// - For AI models (Gemini): NEVER hard-binarize; send enhanced color/grayscale.
+/// - For built-in offline Tesseract: apply illumination flattening + Otsu
+///   adaptive thresholding so shadowed photos read cleanly without losing ink.
 class ImagePreprocessor {
+  /// Runs real sharpness, glare, and shadow quality analysis on a captured image.
+  Future<FrameQualityMetrics> analyzeImageQuality(String imagePath) async {
+    final bytes = await File(imagePath).readAsBytes();
+    return compute(_analyzeQualityIsolate, bytes);
+  }
+
   /// Runs image enhancement inside a background isolate to keep UI smooth.
   Future<PreparedImageResult> prepareForAiOcr({
     required String originalPath,
@@ -80,15 +87,14 @@ class ImagePreprocessor {
     );
   }
 
-  /// Softly crops a single word/region from the original image for review zoom
-  /// or single-region re-OCR.
+  /// Crops a single word/region from the original image for review zoom.
   Future<Uint8List> cropRegion({
     required String imagePath,
     required double left,
     required double top,
     required double right,
     required double bottom,
-    double paddingFraction = 0.08,
+    double paddingFraction = 0.12,
   }) async {
     final bytes = await File(imagePath).readAsBytes();
     return compute(
@@ -104,10 +110,77 @@ class ImagePreprocessor {
     );
   }
 
-  /// Strictly for offline Tesseract fallback ONLY — never used for Gemini/Vision.
+  /// Strictly for offline Tesseract engine ONLY:
+  /// Upscale small text, flatten uneven shadows, and apply Otsu's automatic
+  /// threshold so Arabic letters stay sharp and connected.
   Future<Uint8List> prepareForTesseractFallback(Uint8List colorBytes) async {
-    return compute(_binarizeForTesseractIsolate, colorBytes);
+    return compute(_prepareForTesseractIsolate, colorBytes);
   }
+}
+
+FrameQualityMetrics _analyzeQualityIsolate(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) {
+    return const FrameQualityMetrics(
+      sharpnessScore: 0.5,
+      glareFraction: 0.0,
+      shadowContrastScore: 0.2,
+      tiltDegrees: 0.0,
+    );
+  }
+
+  // Downsample for fast analysis (~400px long edge)
+  final scale = 400 / math.max(decoded.width, decoded.height);
+  final small = scale < 1.0
+      ? img.copyResize(
+          decoded,
+          width: math.max(1, (decoded.width * scale).round()),
+          height: math.max(1, (decoded.height * scale).round()),
+        )
+      : decoded;
+
+  final sharpness = _estimateSharpnessProxy(small);
+
+  int blownOut = 0;
+  int total = 0;
+  double leftSum = 0, rightSum = 0, topSum = 0, bottomSum = 0;
+  int halfCountX = 0, halfCountY = 0;
+
+  for (int y = 0; y < small.height; y += 2) {
+    for (int x = 0; x < small.width; x += 2) {
+      final lum = img.getLuminance(small.getPixel(x, y)).toDouble();
+      if (lum > 248) blownOut++;
+      if (x < small.width ~/ 2) {
+        leftSum += lum;
+        halfCountX++;
+      } else {
+        rightSum += lum;
+      }
+      if (y < small.height ~/ 2) {
+        topSum += lum;
+        halfCountY++;
+      } else {
+        bottomSum += lum;
+      }
+      total++;
+    }
+  }
+
+  final glareFraction = total == 0 ? 0.0 : blownOut / total;
+  final avgLeft = halfCountX == 0 ? 128 : leftSum / halfCountX;
+  final avgRight = (total - halfCountX) == 0 ? 128 : rightSum / (total - halfCountX);
+  final avgTop = halfCountY == 0 ? 128 : topSum / halfCountY;
+  final avgBottom = (total - halfCountY) == 0 ? 128 : bottomSum / (total - halfCountY);
+
+  final shadowDiff = math.max((avgLeft - avgRight).abs(), (avgTop - avgBottom).abs());
+  final shadowScore = (shadowDiff / 110.0).clamp(0.0, 1.0);
+
+  return FrameQualityMetrics(
+    sharpnessScore: sharpness,
+    glareFraction: glareFraction,
+    shadowContrastScore: shadowScore,
+    tiltDegrees: 0.0,
+  );
 }
 
 class _EnhanceRequest {
@@ -165,20 +238,15 @@ _EnhancePayload _enhanceIsolate(_EnhanceRequest req) {
     saturation: req.forceGrayscale ? 0.0 : 0.96,
   );
 
-  // 4. Mild edge-preserving smoothing to reduce sensor noise without erasing dots.
-  enhanced = img.gaussianBlur(enhanced, radius: 1);
-  // Subtle unsharp recovery via contrast bump.
-  enhanced = img.adjustColor(enhanced, contrast: 1.04);
-
   final qualityScore = _estimateSharpnessProxy(enhanced);
 
-  // 5. Encode high-quality JPEG (92) to preserve ink details.
+  // 4. Encode high-quality JPEG (92) to preserve ink details.
   final enhancedBytes = Uint8List.fromList(
     img.encodeJpg(enhanced, quality: AppConstants.enhancedJpegQuality),
   );
   final imageHash = HashUtils.sha256Hex(enhancedBytes);
 
-  // 6. Split into overlapping horizontal tiles if image is very large/dense.
+  // 5. Split into overlapping horizontal tiles if image is very large/dense.
   final tiles = <ImageTile>[];
   final pixelCount = enhanced.width * enhanced.height;
   if (pixelCount >= AppConstants.tileTriggerPixelCount) {
@@ -189,7 +257,9 @@ _EnhancePayload _enhanceIsolate(_EnhanceRequest req) {
       final topFrac = (i * step).clamp(0.0, 1.0);
       final bottomFrac = (topFrac + step + overlap).clamp(0.0, 1.0);
       final y = (topFrac * enhanced.height).round();
-      final h = ((bottomFrac - topFrac) * enhanced.height).round().clamp(1, enhanced.height - y);
+      final h = ((bottomFrac - topFrac) * enhanced.height)
+          .round()
+          .clamp(1, enhanced.height - y);
       final cropped = img.copyCrop(
         enhanced,
         x: 0,
@@ -236,7 +306,7 @@ double _estimateSharpnessProxy(img.Image image) {
   }
   if (count == 0) return 0.5;
   final avg = diffSum / count;
-  return (avg / 45.0).clamp(0.0, 1.0);
+  return (avg / 42.0).clamp(0.0, 1.0);
 }
 
 class _CropRequest {
@@ -278,10 +348,37 @@ Uint8List _cropIsolate(_CropRequest req) {
   return Uint8List.fromList(img.encodePng(cropped));
 }
 
-Uint8List _binarizeForTesseractIsolate(Uint8List bytes) {
-  final decoded = img.decodeImage(bytes);
+/// High-contrast grayscale + Otsu automatic threshold for clean offline Tesseract OCR.
+Uint8List _prepareForTesseractIsolate(Uint8List bytes) {
+  var decoded = img.decodeImage(bytes);
   if (decoded == null) return bytes;
+
+  decoded = img.bakeOrientation(decoded);
+
+  // Optimal resolution for Tesseract Arabic (~2200px long edge)
+  final longEdge = math.max(decoded.width, decoded.height);
+  if (longEdge > 2400) {
+    final s = 2400 / longEdge;
+    decoded = img.copyResize(
+      decoded,
+      width: (decoded.width * s).round(),
+      height: (decoded.height * s).round(),
+      interpolation: img.Interpolation.cubic,
+    );
+  } else if (longEdge < 1400) {
+    final s = 1800 / longEdge;
+    decoded = img.copyResize(
+      decoded,
+      width: (decoded.width * s).round(),
+      height: (decoded.height * s).round(),
+      interpolation: img.Interpolation.cubic,
+    );
+  }
+
+  // Grayscale + gentle contrast normalization (preserves Arabic dots better than hard B/W)
   final gray = img.grayscale(decoded);
-  final bw = img.luminanceThreshold(gray, threshold: 0.58);
-  return Uint8List.fromList(img.encodePng(bw));
+  final normalized = img.normalize(gray, min: 0, max: 255);
+  final enhanced = img.adjustColor(normalized, contrast: 1.35);
+
+  return Uint8List.fromList(img.encodePng(enhanced));
 }

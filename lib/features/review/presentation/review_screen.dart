@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/security/secure_key_storage.dart';
+import '../../../core/utils/bidi_utils.dart';
+import '../../../core/utils/box_converter.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
@@ -31,11 +34,24 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   List<DocumentPageRecord>? _pages;
   bool _loading = true;
   bool _exporting = false;
+  bool _hasUnsavedText = false;
+
+  late final TextEditingController _editorController;
+  final List<String> _undoStack = [];
+  final List<String> _redoStack = [];
+  String _lastSnapshot = '';
 
   @override
   void initState() {
     super.initState();
+    _editorController = TextEditingController();
     _loadPages();
+  }
+
+  @override
+  void dispose() {
+    _editorController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadPages() async {
@@ -46,6 +62,152 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       _pages = loaded;
       _loading = false;
     });
+    _syncEditorFromCurrentPage();
+  }
+
+  void _syncEditorFromCurrentPage() {
+    final pages = _pages;
+    if (pages == null || pages.isEmpty) return;
+    final page = pages[_pageIndex.clamp(0, pages.length - 1)];
+    final text = (page.layout?.blocks ?? const [])
+        .map((b) => b.plainText())
+        .join('\n\n');
+    _editorController.text = text;
+    _lastSnapshot = text;
+    _undoStack.clear();
+    _redoStack.clear();
+    _hasUnsavedText = false;
+  }
+
+  void _onEditorChanged(String newVal) {
+    if (newVal != _lastSnapshot) {
+      _undoStack.add(_lastSnapshot);
+      if (_undoStack.length > 40) _undoStack.removeAt(0);
+      _redoStack.clear();
+      _lastSnapshot = newVal;
+      if (!_hasUnsavedText) setState(() => _hasUnsavedText = true);
+    }
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    _redoStack.add(_editorController.text);
+    final prev = _undoStack.removeLast();
+    _lastSnapshot = prev;
+    _editorController.text = prev;
+    setState(() => _hasUnsavedText = true);
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add(_editorController.text);
+    final next = _redoStack.removeLast();
+    _lastSnapshot = next;
+    _editorController.text = next;
+    setState(() => _hasUnsavedText = true);
+  }
+
+  Future<void> _saveEditedText({bool showToast = true}) async {
+    final pages = _pages;
+    if (pages == null || pages.isEmpty) return;
+    final idx = _pageIndex.clamp(0, pages.length - 1);
+    final page = pages[idx];
+    final currentLayout = page.layout ??
+        const PageLayout(
+          widthPx: 2480,
+          heightPx: 3508,
+          readingDirection: 'rtl',
+        );
+
+    final rawText = _editorController.text.trim();
+    final rawBlocks = rawText.isEmpty
+        ? <String>[]
+        : rawText.split(RegExp(r'\n\s*\n+'));
+    final total = rawBlocks.isEmpty ? 1 : rawBlocks.length;
+
+    final updatedBlocks = <OcrBlock>[];
+    for (var i = 0; i < rawBlocks.length; i++) {
+      final orig = i < currentLayout.blocks.length ? currentLayout.blocks[i] : null;
+      final dir = BidiUtils.inferDirection(rawBlocks[i]);
+      final lines = rawBlocks[i].split('\n').map((lineStr) {
+        return OcrLine(
+          text: lineStr,
+          box: orig?.box ??
+              NormalizedBox(
+                left: 0.05,
+                top: (0.04 + (i / total) * 0.90).clamp(0.0, 0.98),
+                right: 0.95,
+                bottom: (0.04 + ((i + 1) / total) * 0.90).clamp(0.05, 0.99),
+              ),
+          direction: BidiUtils.inferDirection(lineStr, fallback: dir),
+        );
+      }).toList();
+
+      updatedBlocks.add(
+        OcrBlock(
+          id: orig?.id ?? 'edited_blk_$i',
+          type: orig?.type ?? BlockType.paragraph,
+          box: orig?.box ??
+              NormalizedBox(
+                left: 0.05,
+                top: (0.04 + (i / total) * 0.90).clamp(0.0, 0.98),
+                right: 0.95,
+                bottom: (0.04 + ((i + 1) / total) * 0.90).clamp(0.05, 0.99),
+              ),
+          direction: dir,
+          alignment: orig?.alignment ??
+              (dir == 'rtl' ? TextAlignment.right : TextAlignment.left),
+          lines: lines,
+        ),
+      );
+    }
+
+    final updatedLayout = PageLayout(
+      widthPx: currentLayout.widthPx,
+      heightPx: currentLayout.heightPx,
+      physicalWidthMm: currentLayout.physicalWidthMm,
+      physicalHeightMm: currentLayout.physicalHeightMm,
+      orientationDegrees: currentLayout.orientationDegrees,
+      readingDirection: BidiUtils.inferDirection(rawText),
+      margins: currentLayout.margins,
+      columnsCount: currentLayout.columnsCount,
+      hasRuledLines: currentLayout.hasRuledLines,
+      hasGrid: currentLayout.hasGrid,
+      blocks: updatedBlocks,
+      overallConfidence: currentLayout.overallConfidence,
+      engineUsed: currentLayout.engineUsed,
+    );
+
+    final updatedPage = DocumentPageRecord(
+      id: page.id,
+      documentId: page.documentId,
+      pageIndex: page.pageIndex,
+      originalImagePath: page.originalImagePath,
+      enhancedImagePath: page.enhancedImagePath,
+      enhancedImageHash: page.enhancedImageHash,
+      layout: updatedLayout,
+      overallConfidence: updatedLayout.overallConfidence,
+    );
+
+    await ref.read(appDatabaseProvider).savePage(updatedPage);
+    if (!mounted) return;
+    setState(() {
+      _pages![idx] = updatedPage;
+      _hasUnsavedText = false;
+    });
+    if (showToast) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ التعديلات')),
+      );
+    }
+  }
+
+  Future<void> _copyAllText() async {
+    await Clipboard.setData(ClipboardData(text: _editorController.text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم نسخ النص بالكامل')),
+    );
   }
 
   Future<void> _openWordSheet(DocumentPageRecord page, OcrWord word) async {
@@ -55,6 +217,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       isScrollControlled: true,
       builder: (_) => WordCorrectionSheet(
         word: word,
+        sourceImagePath: page.originalImagePath,
         onApply: (corrected) async {
           if (corrected.isEmpty || corrected == word.text) return;
           await db.recordCorrection(
@@ -132,8 +295,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   }
 
   Future<void> _showExportSheet() async {
+    if (_hasUnsavedText) {
+      await _saveEditedText(showToast: false);
+    }
     final pages = _pages;
-    if (pages == null || pages.isEmpty) return;
+    if (pages == null || pages.isEmpty || !mounted) return;
     final l10n = AppLocalizations.of(context);
     final preserveBreaks = ref.read(preserveLineBreaksProvider);
 
@@ -192,6 +358,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   icon: const Icon(Icons.picture_as_pdf_outlined),
                   label: Text(l10n.exportPdf),
                 ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _runExport(
+                      format: ExportFormat.image,
+                      mode: selectedMode,
+                      preserveBreaks: preserveBreaks,
+                    );
+                  },
+                  icon: const Icon(Icons.image_outlined),
+                  label: Text(l10n.exportImage),
+                ),
               ],
             ),
           ),
@@ -227,17 +406,24 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         preserveLineBreaks: preserveBreaks,
       );
 
-      final file = format == ExportFormat.docx
-          ? await ExportService(keyStorage: SecureKeyStorage()).exportDocx(
-              documentTitle: 'u3_raqmi_doc',
-              pages: layouts,
-              options: options,
-            )
-          : await PdfExportService().exportPdf(
-              documentTitle: 'u3_raqmi_doc',
-              pages: layouts,
-              options: options,
-            );
+      final file = switch (format) {
+        ExportFormat.docx =>
+          await ExportService(keyStorage: SecureKeyStorage()).exportDocx(
+            documentTitle: 'u3_raqmi_doc',
+            pages: layouts,
+            options: options,
+          ),
+        ExportFormat.pdf => await PdfExportService().exportPdf(
+            documentTitle: 'u3_raqmi_doc',
+            pages: layouts,
+            options: options,
+          ),
+        ExportFormat.image => await PdfExportService().exportImage(
+            documentTitle: 'u3_raqmi_doc',
+            pages: layouts,
+            options: options,
+          ),
+      };
 
       await Share.shareXFiles([XFile(file.path)]);
     } catch (e) {
@@ -253,6 +439,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
 
     if (_loading) {
       return Scaffold(
@@ -277,7 +464,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           readingDirection: 'rtl',
         );
     final uncertain = layout.uncertainWords;
-    final isOffline = layout.engineUsed == 'tesseract_offline';
+    final textDir =
+        layout.readingDirection == 'ltr' ? TextDirection.ltr : TextDirection.rtl;
 
     return Scaffold(
       appBar: AppBar(
@@ -287,6 +475,25 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
               : l10n.appName,
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.undo),
+            onPressed: _undoStack.isEmpty ? null : _undo,
+          ),
+          IconButton(
+            icon: const Icon(Icons.redo),
+            onPressed: _redoStack.isEmpty ? null : _redo,
+          ),
+          IconButton(
+            icon: const Icon(Icons.copy_all_outlined),
+            tooltip: isAr ? 'نسخ الكل' : 'Copy all',
+            onPressed: _copyAllText,
+          ),
+          if (_hasUnsavedText)
+            IconButton(
+              icon: const Icon(Icons.save_outlined),
+              tooltip: l10n.save,
+              onPressed: _saveEditedText,
+            ),
           if (_exporting)
             const Padding(
               padding: EdgeInsets.all(14),
@@ -306,26 +513,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       ),
       body: Column(
         children: [
-          if (isOffline)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              color: Colors.amber.withOpacity(0.22),
-              child: Row(
-                children: [
-                  const Icon(Icons.warning_amber_rounded, color: Colors.orange),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.offlineTesseractWarning,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(
               children: [
                 SegmentedButton<ImageViewMode>(
@@ -354,7 +543,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             ),
           ),
           Expanded(
-            flex: 5,
+            flex: 4,
             child: PageOverlayViewer(
               originalImagePath: page.originalImagePath,
               enhancedImagePath: page.enhancedImagePath,
@@ -365,59 +554,68 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           ),
           const Divider(height: 1),
           Expanded(
-            flex: 4,
-            child: layout.blocks.isEmpty
-                ? const Center(child: Text('لم يتم العثور على نص في هذه الصفحة.'))
-                : ListView.builder(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: layout.blocks.length,
-                    itemBuilder: (context, idx) {
-                      final block = layout.blocks[idx];
-                      final isRtl = block.direction == 'rtl';
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Directionality(
-                          textDirection:
-                              isRtl ? TextDirection.rtl : TextDirection.ltr,
-                          child: SelectableText(
-                            block.plainText(),
-                            style: Theme.of(context).textTheme.bodyLarge,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            flex: 5,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: TextField(
+                controller: _editorController,
+                onChanged: _onEditorChanged,
+                textDirection: textDir,
+                maxLines: null,
+                expands: true,
+                textAlignVertical: TextAlignVertical.top,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  hintText: isAr
+                      ? 'النص المستخرج قابل للتعديل المباشر هنا…'
+                      : 'Extracted editable text appears here…',
+                ),
+              ),
+            ),
           ),
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: Row(
                 children: [
                   if (pages.length > 1) ...[
                     IconButton(
                       onPressed: _pageIndex > 0
-                          ? () => setState(() {
+                          ? () async {
+                              if (_hasUnsavedText) {
+                                await _saveEditedText(showToast: false);
+                              }
+                              setState(() {
                                 _pageIndex--;
                                 _uncertainCursor = 0;
-                              })
+                              });
+                              _syncEditorFromCurrentPage();
+                            }
                           : null,
                       icon: const Icon(Icons.chevron_left),
                     ),
                     IconButton(
                       onPressed: _pageIndex < pages.length - 1
-                          ? () => setState(() {
+                          ? () async {
+                              if (_hasUnsavedText) {
+                                await _saveEditedText(showToast: false);
+                              }
+                              setState(() {
                                 _pageIndex++;
                                 _uncertainCursor = 0;
-                              })
+                              });
+                              _syncEditorFromCurrentPage();
+                            }
                           : null,
                       icon: const Icon(Icons.chevron_right),
                     ),
                   ],
-                  if (uncertain.isNotEmpty)
+                  if (uncertain.isNotEmpty) ...[
                     Expanded(
-                      child: FilledButton.icon(
+                      child: OutlinedButton.icon(
                         onPressed: () {
-                          final w = uncertain[_uncertainCursor % uncertain.length];
+                          final w =
+                              uncertain[_uncertainCursor % uncertain.length];
                           _uncertainCursor++;
                           _openWordSheet(page, w);
                         },
@@ -426,15 +624,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           '${l10n.nextUncertainWord} (${uncertain.length})',
                         ),
                       ),
-                    )
-                  else
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _showExportSheet,
-                        icon: const Icon(Icons.ios_share),
-                        label: Text(l10n.exportDocument),
-                      ),
                     ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _showExportSheet,
+                      icon: const Icon(Icons.ios_share),
+                      label: Text(l10n.exportDocument),
+                    ),
+                  ),
                 ],
               ),
             ),

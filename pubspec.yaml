@@ -1,7 +1,7 @@
 name: u3_raqmi
-description: "U3 Raqmi (رقمي) — High-accuracy Arabic & English handwritten/printed document OCR with layout preservation."
+description: "u3 raqmi رقمى — Offline-ready Arabic & English document OCR with layout preservation and DOCX/PDF/Image export."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,36 +24,31 @@ dependencies:
   path_provider: ^2.1.4
   path: ^1.9.0
 
-  # Secure storage for optional BYO API keys
+  # Secure storage for optional BYO API keys & user preferences
   flutter_secure_storage: ^9.2.2
 
   # UI & Fonts
   google_fonts: ^6.2.1
   cupertino_icons: ^1.0.8
 
-  # Camera, Image & File picking
-  camera: ^0.11.0+2
+  # Camera / Gallery / PDF picking & image processing
   image_picker: ^1.1.2
   file_picker: ^8.0.6
   image: ^4.2.0
 
-  # Networking & Backend
+  # Networking & Hashing
   http: ^1.2.2
   crypto: ^3.0.3
   uuid: ^4.4.2
 
-  # Export & Sharing
+  # Export & Sharing (DOCX offline, Arabic PDF, PNG image)
   pdf: ^3.11.1
   printing: ^5.13.1
   archive: ^3.6.1
   share_plus: ^10.0.0
-  open_filex: ^4.4.0
 
-  # Offline OCR fallback (Tesseract ara+eng only; NOT ML Kit)
+  # Built-in 100% free offline Arabic + English OCR (NO ML Kit, NO API key needed)
   flutter_tesseract_ocr: ^0.4.26
-
-  # Background tasks
-  workmanager: ^0.5.2
 
 dev_dependencies:
   flutter_test:
@@ -67,5 +62,6 @@ flutter:
   generate: true
 
   assets:
-    - assets/fonts/
+    - assets/tessdata_config.json
     - assets/tessdata/
+    - assets/fonts/
