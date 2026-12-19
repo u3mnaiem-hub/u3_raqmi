@@ -18,7 +18,14 @@ class AppConstants {
   static const Duration ocrRequestTimeout = Duration(seconds: 90);
 
   // Configurable Gemini model ID (never hardcoded in logic; editable in Settings)
-  static const String defaultGeminiModel = 'gemini-2.5-pro';
+  static const String defaultGeminiModel = 'gemini-2.5-flash';
+
+  // Optional build-time Gemini API key injected via GitHub Actions Secret
+  // (--dart-define=GEMINI_API_KEY=...). Never hardcoded in source code.
+  static const String defaultGeminiApiKey = String.fromEnvironment(
+    'GEMINI_API_KEY',
+    defaultValue: '',
+  );
 
   // Placeholder Firebase Cloud Functions base URL (configure in Settings or --dart-define)
   static const String defaultBackendBaseUrl = String.fromEnvironment(

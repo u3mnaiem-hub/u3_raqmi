@@ -99,10 +99,17 @@ class OcrPipelineService {
       handwritingMode: context.handwritingMode,
     );
 
+    final langLabel = (context.expectedLanguages.contains('ar') &&
+            context.expectedLanguages.contains('en'))
+        ? 'عربي + إنجليزي'
+        : context.expectedLanguages.contains('ar')
+            ? 'عربي فقط'
+            : 'إنجليزي فقط';
+
     if (!useCloudAi) {
       onProgress?.call(
-        const OcrPipelineProgress(
-          stageLabel: 'جاري استخراج النص محلياً (عربي + إنجليزي)…',
+        OcrPipelineProgress(
+          stageLabel: 'جاري استخراج النص محلياً ($langLabel)…',
           fraction: 0.55,
           isLowAccuracyOffline: true,
         ),

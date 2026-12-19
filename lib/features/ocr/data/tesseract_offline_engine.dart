@@ -41,15 +41,28 @@ class TesseractOfflineEngine implements OcrEngine {
     final langs = _resolveTesseractLangs(context.expectedLanguages);
 
     try {
-      final rawText = await FlutterTesseractOcr.extractText(
+      var rawText = await FlutterTesseractOcr.extractText(
         tempFile.path,
         language: langs,
         args: {
           'preserve_interword_spaces': '1',
-          'psm': '3', // Automatic page segmentation (preserves paragraphs/columns)
-          'oem': '1', // LSTM neural net engine only (best Arabic accuracy)
+          'psm': '6', // Uniform block of text — dramatically better for Arabic RTL
+          'oem': '1', // LSTM neural net engine only
         },
       );
+
+      // Fallback to PSM 4 (single column variable sizes) if PSM 6 returned almost nothing
+      if (rawText.trim().length < 5) {
+        rawText = await FlutterTesseractOcr.extractText(
+          tempFile.path,
+          language: langs,
+          args: {
+            'preserve_interword_spaces': '1',
+            'psm': '4',
+            'oem': '1',
+          },
+        );
+      }
 
       final paragraphs = _splitParagraphs(rawText, context.preserveLineBreaks);
       final blocks = <OcrBlock>[];
