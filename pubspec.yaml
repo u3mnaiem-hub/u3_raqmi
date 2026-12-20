@@ -31,9 +31,10 @@ dependencies:
   google_fonts: ^6.2.1
   cupertino_icons: ^1.0.8
 
-  # Camera / Gallery / PDF picking & image processing
+  # Camera / Gallery / PDF picking & native-speed image processing
   image_picker: ^1.1.2
   file_picker: ^8.0.6
+  flutter_image_compress: ^2.3.0
   image: ^4.2.0
 
   # Networking & Hashing
