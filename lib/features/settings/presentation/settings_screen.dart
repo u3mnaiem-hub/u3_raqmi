@@ -4,11 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../export/domain/export_options.dart';
 
 final appLocaleProvider = StateProvider<Locale>((ref) => const Locale('ar'));
 final appThemeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
 final highAccuracyModeProvider = StateProvider<bool>((ref) => false);
 final preserveLineBreaksProvider = StateProvider<bool>((ref) => true);
+final exportFormattingProvider = StateProvider<ExportFormattingOptions>(
+  (ref) => const ExportFormattingOptions(),
+);
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -69,28 +73,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final themeMode = ref.watch(appThemeModeProvider);
     final highAcc = ref.watch(highAccuracyModeProvider);
     final preserveBreaks = ref.watch(preserveLineBreaksProvider);
+    final fmt = ref.watch(exportFormattingProvider);
+
+    void updateFmt(ExportFormattingOptions next) {
+      ref.read(exportFormattingProvider.notifier).state = next;
+    }
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.offline_bolt_outlined, color: Colors.green),
-              title: Text(
-                isAr
-                    ? 'الوضع المجاني المدمج مفعّل تلقائياً'
-                    : 'Built-in free offline OCR active',
-              ),
-              subtitle: Text(
-                isAr
-                    ? 'يعمل التطبيق بدون إنترنت وبدون اشتراكات أو مفاتيح (عربي + إنجليزي) مع تصدير Word و PDF وصورة.'
-                    : 'Works offline with zero API keys or subscriptions (Arabic + English) with Word, PDF & Image export.',
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
           ListTile(
             title: Text(l10n.language),
             trailing: SegmentedButton<String>(
@@ -131,18 +124,98 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onChanged: (v) =>
                 ref.read(preserveLineBreaksProvider.notifier).state = v,
           ),
+
+          const Divider(height: 28),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Text(
+              isAr ? 'تنسيق الملف المُصدَّر (Word / PDF)' : 'Export Document Formatting',
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          SwitchListTile(
+            title: Text(
+              isAr
+                  ? 'تمييز العناوين بلون مختلف وتحتها خط'
+                  : 'Colored & underlined headings',
+            ),
+            value: fmt.styleHeadingsColorUnderline,
+            onChanged: (v) =>
+                updateFmt(fmt.copyWith(styleHeadingsColorUnderline: v)),
+          ),
+          SwitchListTile(
+            title: Text(
+              isAr
+                  ? 'ترقيم الصفحات تلقائياً (إن لم تكن مرقّمة)'
+                  : 'Auto page numbering (if unnumbered)',
+            ),
+            value: fmt.autoNumberPages,
+            onChanged: (v) => updateFmt(fmt.copyWith(autoNumberPages: v)),
+          ),
+          ListTile(
+            title: Text(
+              isAr ? 'تنسيق الفقرات (ترقيم / نقاط)' : 'Paragraph numbering / bullets',
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SegmentedButton<ParagraphListStyle>(
+                segments: [
+                  ButtonSegment(
+                    value: ParagraphListStyle.none,
+                    label: Text(isAr ? 'بدون' : 'None'),
+                  ),
+                  ButtonSegment(
+                    value: ParagraphListStyle.numbered,
+                    label: Text(isAr ? 'ترقيم 1.2' : 'Numbered'),
+                  ),
+                  ButtonSegment(
+                    value: ParagraphListStyle.bullets,
+                    label: Text(isAr ? 'نقاط •' : 'Bullets'),
+                  ),
+                ],
+                selected: {fmt.paragraphListStyle},
+                onSelectionChanged: (s) =>
+                    updateFmt(fmt.copyWith(paragraphListStyle: s.first)),
+              ),
+            ),
+          ),
+          SwitchListTile(
+            title: Text(
+              isAr ? 'إضافة إطار حول كل صفحة' : 'Add page border frame',
+            ),
+            value: fmt.addPageBorder,
+            onChanged: (v) => updateFmt(fmt.copyWith(addPageBorder: v)),
+          ),
+          SwitchListTile(
+            title: Text(
+              isAr
+                  ? 'إضافة التاريخ والوقت في التذييل (Footer)'
+                  : 'Include date & time in footer',
+            ),
+            value: fmt.includeDateTimeFooter,
+            onChanged: (v) => updateFmt(fmt.copyWith(includeDateTimeFooter: v)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.lock_outline, size: 20),
+            title: Text(
+              isAr ? 'تذييل الصفحة الإجباري' : 'Mandatory page footer',
+            ),
+            subtitle: const Text(ExportFormattingOptions.mandatoryFooterText),
+            trailing: Chip(
+              label: Text(isAr ? 'إجباري' : 'Always ON'),
+            ),
+          ),
+
           const Divider(height: 28),
           ExpansionTile(
             leading: const Icon(Icons.tune_outlined),
             title: Text(
               isAr
-                  ? 'خيارات متقدمة اختيارية (ذكاء اصطناعي سحابي)'
-                  : 'Optional advanced AI cloud settings',
-            ),
-            subtitle: Text(
-              isAr
-                  ? 'غير مطلوبة للتشغيل — فقط لمن يريد ربط مفتاح Gemini للخط اليدوي الصعب'
-                  : 'Not required — optional Gemini/Firebase keys for cursive handwriting',
+                  ? 'إعدادات الذكاء الاصطناعي (Gemini / Firebase)'
+                  : 'AI Cloud Settings (Gemini / Firebase)',
             ),
             childrenPadding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
             children: [

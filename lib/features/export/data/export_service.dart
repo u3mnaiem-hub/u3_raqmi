@@ -91,6 +91,7 @@ class ExportService {
             'preserveLineBreaks': options.preserveLineBreaks,
             'arabicFontFamily': options.arabicFontFamily,
             'arabicLocale': options.arabicLocale,
+            'formatting': options.formatting.toJson(),
             'pages': pages.map((p) => p.toJson()).toList(),
           }),
         )

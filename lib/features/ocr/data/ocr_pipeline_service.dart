@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/utils/box_converter.dart';
 import '../../documents/data/database/app_database.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../../preprocessing/data/image_preprocessor.dart';
@@ -228,20 +229,39 @@ class OcrPipelineService {
       );
       return scored;
     } catch (e) {
-      // Automatic fallback to built-in offline engine if cloud call fails,
-      // surfacing the reason in progress so it is never silently hidden.
+      // NEVER silently fall back to local Tesseract gibberish when Gemini is
+      // configured and the connection drops! Mark this page clearly as failed
+      // so the user can retry ONLY failed pages once connection returns.
       onProgress?.call(
         OcrPipelineProgress(
-          stageLabel: 'تعذر الاتصال بـ Gemini ($e) — التبديل للمحرك المحلي…',
-          fraction: 0.80,
-          isLowAccuracyOffline: true,
+          stageLabel: 'فشل الاتصال بـ Gemini في هذه الصفحة: $e',
+          fraction: 1.0,
+          isLowAccuracyOffline: false,
         ),
       );
-      final fallback = await offlineEngine.runPass1(
-        imageBytes: prepared.enhancedBytes,
-        context: enrichedCtx,
+      return PageLayout(
+        widthPx: prepared.widthPx,
+        heightPx: prepared.heightPx,
+        readingDirection: 'rtl',
+        blocks: [
+          OcrBlock(
+            id: 'failed_blk_0',
+            type: BlockType.paragraph,
+            box: const NormalizedBox(left: 0.05, top: 0.05, right: 0.95, bottom: 0.25),
+            direction: 'rtl',
+            lines: [
+              OcrLine(
+                text:
+                    '⚠️ تعذر الاتصال بـ Gemini في هذه الصفحة ($e).\nاضغط «إعادة محاولة الصفحات الفاشلة» بعد عودة الاتصال.',
+                box: const NormalizedBox(left: 0.05, top: 0.05, right: 0.95, bottom: 0.25),
+                direction: 'rtl',
+              ),
+            ],
+          ),
+        ],
+        overallConfidence: 0.0,
+        engineUsed: 'gemini_failed',
       );
-      return fallback.layout;
     }
   }
 

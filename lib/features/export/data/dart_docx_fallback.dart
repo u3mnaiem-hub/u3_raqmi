@@ -2,14 +2,17 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/utils/bidi_utils.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 
 /// Full offline Dart DOCX generator with solid OOXML RTL/bidi support:
-/// `w:bidi`, `w:rtl`, `w:szCs`, `w:bCs`, `w:strike`, `w:lang`, `w:rFonts w:cs`,
-/// RTL tables (`w:bidiVisual`), and Exact-position frames (`w:framePr`).
+/// `w:bidi`, `w:rtl`, `w:szCs`, `w:bCs`, `w:strike`, `w:u`, `w:color`, `w:lang`,
+/// RTL tables (`w:bidiVisual`), Exact-position frames (`w:framePr`),
+/// optional page borders (`w:pgBorders`), auto page numbers, paragraph bullets/numbers,
+/// optional date/time footer, and mandatory "U3M degitizer app" page footer.
 class DartDocxFallback {
   static const double _mmToTwips = 56.6929;
 
@@ -20,8 +23,23 @@ class DartDocxFallback {
   }) {
     final archive = Archive();
 
+    final hasExistingPageNumbers = pages.any(
+      (p) => p.blocks.any((b) => b.type == BlockType.pageNumber),
+    );
+
     archive.addFile(_xmlFile('[Content_Types].xml', _contentTypesXml));
     archive.addFile(_xmlFile('_rels/.rels', _rootRelsXml));
+    archive.addFile(_xmlFile('word/_rels/document.xml.rels', _documentRelsXml));
+    archive.addFile(
+      _xmlFile(
+        'word/footer1.xml',
+        _buildFooterXml(
+          options: options,
+          includeAutoPageNumber:
+              options.formatting.autoNumberPages && !hasExistingPageNumbers,
+        ),
+      ),
+    );
     archive.addFile(
       _xmlFile(
         'word/document.xml',
@@ -38,15 +56,70 @@ class DartDocxFallback {
     return ArchiveFile(path, bytes.length, bytes);
   }
 
+  String _buildFooterXml({
+    required ExportOptions options,
+    required bool includeAutoPageNumber,
+  }) {
+    final sb = StringBuffer();
+    final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+    final font = _esc(options.arabicFontFamily);
+
+    // Build footer runs: mandatory "U3M degitizer app" + optional date/time + optional PAGE field
+    sb.write('<w:p><w:pPr><w:jc w:val="center"/></w:pPr>');
+
+    // Mandatory app signature in small font (8pt = 16 half-points)
+    sb.write(
+      '<w:r><w:rPr>'
+      '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
+      '<w:color w:val="666666"/>'
+      '<w:sz w:val="16"/><w:szCs w:val="16"/>'
+      '</w:rPr>'
+      '<w:t xml:space="preserve">${_esc(ExportFormattingOptions.mandatoryFooterText)}</w:t></w:r>',
+    );
+
+    if (options.formatting.includeDateTimeFooter) {
+      sb.write(
+        '<w:r><w:rPr>'
+        '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
+        '<w:color w:val="666666"/>'
+        '<w:sz w:val="16"/><w:szCs w:val="16"/>'
+        '</w:rPr>'
+        '<w:t xml:space="preserve">  |  $nowStr</w:t></w:r>',
+      );
+    }
+
+    if (includeAutoPageNumber) {
+      sb.write(
+        '<w:r><w:rPr>'
+        '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
+        '<w:color w:val="666666"/>'
+        '<w:sz w:val="16"/><w:szCs w:val="16"/>'
+        '</w:rPr>'
+        '<w:t xml:space="preserve">  |  </w:t></w:r>'
+        '<w:fldSimple w:instr="PAGE"/>',
+      );
+    }
+
+    sb.write('</w:p>');
+
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  $sb
+</w:ftr>''';
+  }
+
   String _buildDocumentXml({
     required List<PageLayout> pages,
     required ExportOptions options,
   }) {
     final body = StringBuffer();
     final isExact = options.mode == ExportLayoutMode.exactPosition;
+    final fmt = options.formatting;
     final firstPage = pages.isEmpty ? null : pages.first;
     final pw = ((firstPage?.physicalWidthMm ?? 210) * _mmToTwips).round();
     final ph = ((firstPage?.physicalHeightMm ?? 297) * _mmToTwips).round();
+
+    int paragraphCounter = 0;
 
     for (var pi = 0; pi < pages.length; pi++) {
       final page = pages[pi];
@@ -60,6 +133,9 @@ class DartDocxFallback {
         }
 
         final isRtl = block.direction == 'rtl';
+        final isHeading = block.type == BlockType.heading;
+        final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
+
         final jc = switch (block.alignment) {
           TextAlignment.center => 'center',
           TextAlignment.justify => 'both',
@@ -70,12 +146,24 @@ class DartDocxFallback {
           FontSizeClass.title => 36,
           FontSizeClass.large => 28,
           FontSizeClass.small => 20,
-          FontSizeClass.normal => 24,
+          FontSizeClass.normal => isHeading ? 30 : 24,
         };
 
         final lineTexts = options.preserveLineBreaks
             ? block.lines.map((l) => l.text).toList()
             : [block.lines.map((l) => l.text).join(' ')];
+
+        // Optional paragraph numbering or bullets (only for body paragraphs)
+        if (block.type == BlockType.paragraph &&
+            lineTexts.isNotEmpty &&
+            lineTexts.first.trim().isNotEmpty) {
+          if (fmt.paragraphListStyle == ParagraphListStyle.numbered) {
+            paragraphCounter++;
+            lineTexts[0] = '$paragraphCounter. ${lineTexts[0]}';
+          } else if (fmt.paragraphListStyle == ParagraphListStyle.bullets) {
+            lineTexts[0] = '• ${lineTexts[0]}';
+          }
+        }
 
         if (isExact) {
           final x = (block.box.left * pageW).round().clamp(0, pageW);
@@ -99,8 +187,10 @@ class DartDocxFallback {
               block.direction,
               options,
               fontSizeHalfPt,
-              isBold: block.type == BlockType.heading,
+              isBold: isHeading,
               isStrike: false,
+              isUnderline: styleHeading,
+              hexColor: styleHeading ? '0F4C5C' : null,
             ),
           );
           body.write('</w:p>');
@@ -123,8 +213,10 @@ class DartDocxFallback {
               block.direction,
               options,
               fontSizeHalfPt,
-              isBold: block.type == BlockType.heading,
+              isBold: isHeading,
               isStrike: hasStrike,
+              isUnderline: styleHeading,
+              hexColor: styleHeading ? '0F4C5C' : null,
             ),
           );
           body.write('</w:p>');
@@ -136,12 +228,21 @@ class DartDocxFallback {
     }
 
     final marginXml = isExact
-        ? '<w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0"/>'
-        : '<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/>';
+        ? '<w:pgMar w:top="0" w:right="0" w:bottom="720" w:left="0" w:footer="360"/>'
+        : '<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:footer="540"/>';
+
+    final pageBorderXml = fmt.addPageBorder
+        ? '<w:pgBorders w:offsetFrom="page">'
+            '<w:top w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
+            '<w:left w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
+            '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
+            '<w:right w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
+            '</w:pgBorders>'
+        : '';
 
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:body>$body<w:sectPr><w:pgSz w:w="$pw" w:h="$ph"/>$marginXml<w:bidi/></w:sectPr></w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>$body<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter1"/><w:pgSz w:w="$pw" w:h="$ph"/>$marginXml$pageBorderXml<w:bidi/></w:sectPr></w:body>
 </w:document>''';
   }
 
@@ -152,6 +253,8 @@ class DartDocxFallback {
     int sizeHalfPt, {
     required bool isBold,
     required bool isStrike,
+    bool isUnderline = false,
+    String? hexColor,
   }) {
     final runs = BidiUtils.splitByScript(
       text,
@@ -165,6 +268,8 @@ class DartDocxFallback {
       sb.write('<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>');
       sb.write('<w:sz w:val="$sizeHalfPt"/><w:szCs w:val="$sizeHalfPt"/>');
       if (isBold) sb.write('<w:b/><w:bCs/>');
+      if (isUnderline) sb.write('<w:u w:val="single"/>');
+      if (hexColor != null) sb.write('<w:color w:val="$hexColor"/>');
       if (isStrike) sb.write('<w:strike/>');
       if (r.isRtl) sb.write('<w:rtl/>');
       sb.write('<w:lang w:val="en-US" w:bidi="${options.arabicLocale}"/>');
@@ -234,10 +339,16 @@ class DartDocxFallback {
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>''';
 
   static const _rootRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>''';
+
+  static const _documentRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
 </Relationships>''';
 }

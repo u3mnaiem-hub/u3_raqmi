@@ -1,9 +1,13 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
 import '../../../core/utils/bidi_utils.dart';
 import '../../../core/utils/box_converter.dart';
@@ -14,6 +18,11 @@ import '../../documents/presentation/document_providers.dart';
 import '../../export/data/export_service.dart';
 import '../../export/data/pdf_export_service.dart';
 import '../../export/domain/export_options.dart';
+import '../../ocr/data/cloud_vision_engine.dart';
+import '../../ocr/data/gemini_ocr_engine.dart';
+import '../../ocr/data/ocr_pipeline_service.dart';
+import '../../ocr/data/tesseract_offline_engine.dart';
+import '../../ocr/domain/ocr_engine.dart';
 import '../../settings/presentation/settings_screen.dart';
 import 'widgets/page_overlay_viewer.dart';
 import 'widgets/word_correction_sheet.dart';
@@ -34,6 +43,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   List<DocumentPageRecord>? _pages;
   bool _loading = true;
   bool _exporting = false;
+  bool _retryingFailed = false;
   bool _hasUnsavedText = false;
 
   late final TextEditingController _editorController;
@@ -107,6 +117,80 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     setState(() => _hasUnsavedText = true);
   }
 
+  Future<void> _retryFailedPages() async {
+    final pages = _pages;
+    if (pages == null || _retryingFailed) return;
+    final failed =
+        pages.where((p) => p.layout?.engineUsed == 'gemini_failed').toList();
+    if (failed.isEmpty) return;
+
+    setState(() => _retryingFailed = true);
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final keyStorage = SecureKeyStorage();
+      final highAcc = ref.read(highAccuracyModeProvider);
+      final preserveBreaks = ref.read(preserveLineBreaksProvider);
+      final pipeline = OcrPipelineService(
+        primaryEngine: GeminiOcrEngine(keyStorage: keyStorage),
+        offlineEngine: TesseractOfflineEngine(),
+        visionVerifier: CloudVisionVerifier(keyStorage: keyStorage),
+        database: db,
+      );
+
+      int nextIdx = 0;
+      final workers = failed.length < AppConstants.maxOcrConcurrency
+          ? failed.length
+          : AppConstants.maxOcrConcurrency;
+
+      Future<void> worker() async {
+        while (true) {
+          final i = nextIdx++;
+          if (i >= failed.length) return;
+          final page = failed[i];
+          final enhPath =
+              page.enhancedImagePath ?? '${page.originalImagePath}_enh.jpg';
+          final layout = await pipeline.processPage(
+            originalImagePath: page.originalImagePath,
+            enhancedOutputPath: enhPath,
+            context: OcrRequestContext(
+              documentType: DocumentTypeHint.mixed,
+              expectedLanguages: const ['ar', 'en'],
+              preserveLineBreaks: preserveBreaks,
+              handwritingMode: true,
+            ),
+            highAccuracyMode: highAcc,
+          );
+          await db.savePage(
+            DocumentPageRecord(
+              id: page.id,
+              documentId: page.documentId,
+              pageIndex: page.pageIndex,
+              originalImagePath: page.originalImagePath,
+              enhancedImagePath: enhPath,
+              enhancedImageHash: page.enhancedImageHash,
+              layout: layout,
+              overallConfidence: layout.overallConfidence,
+            ),
+          );
+        }
+      }
+
+      await Future.wait(List.generate(workers, (_) => worker()));
+      await _loadPages();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تمت إعادة قراءة الصفحات الفاشلة')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('فشلت إعادة المحاولة: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _retryingFailed = false);
+    }
+  }
+
   Future<void> _saveEditedText({bool showToast = true}) async {
     final pages = _pages;
     if (pages == null || pages.isEmpty) return;
@@ -127,7 +211,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
     final updatedBlocks = <OcrBlock>[];
     for (var i = 0; i < rawBlocks.length; i++) {
-      final orig = i < currentLayout.blocks.length ? currentLayout.blocks[i] : null;
+      final orig =
+          i < currentLayout.blocks.length ? currentLayout.blocks[i] : null;
       final dir = BidiUtils.inferDirection(rawBlocks[i]);
       final lines = rawBlocks[i].split('\n').map((lineStr) {
         return OcrLine(
@@ -301,12 +386,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final pages = _pages;
     if (pages == null || pages.isEmpty || !mounted) return;
     final l10n = AppLocalizations.of(context);
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
     final preserveBreaks = ref.read(preserveLineBreaksProvider);
 
     ExportLayoutMode selectedMode = ExportLayoutMode.flow;
+    ExportFormat selectedFormat = ExportFormat.docx;
 
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
@@ -320,6 +408,29 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   style: Theme.of(ctx).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 12),
+                SegmentedButton<ExportFormat>(
+                  segments: [
+                    ButtonSegment(
+                      value: ExportFormat.docx,
+                      icon: const Icon(Icons.description_outlined),
+                      label: const Text('Word'),
+                    ),
+                    ButtonSegment(
+                      value: ExportFormat.pdf,
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('PDF'),
+                    ),
+                    ButtonSegment(
+                      value: ExportFormat.image,
+                      icon: const Icon(Icons.image_outlined),
+                      label: Text(isAr ? 'صورة' : 'Image'),
+                    ),
+                  ],
+                  selected: {selectedFormat},
+                  onSelectionChanged: (s) =>
+                      setSheetState(() => selectedFormat = s.first),
+                ),
+                const SizedBox(height: 10),
                 RadioListTile<ExportLayoutMode>(
                   title: Text(l10n.exportFlowMode),
                   value: ExportLayoutMode.flow,
@@ -333,43 +444,40 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   onChanged: (v) => setSheetState(() => selectedMode = v!),
                 ),
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    _runExport(
-                      format: ExportFormat.docx,
-                      mode: selectedMode,
-                      preserveBreaks: preserveBreaks,
-                    );
-                  },
-                  icon: const Icon(Icons.description_outlined),
-                  label: Text(l10n.exportDocx),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    _runExport(
-                      format: ExportFormat.pdf,
-                      mode: selectedMode,
-                      preserveBreaks: preserveBreaks,
-                    );
-                  },
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: Text(l10n.exportPdf),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    _runExport(
-                      format: ExportFormat.image,
-                      mode: selectedMode,
-                      preserveBreaks: preserveBreaks,
-                    );
-                  },
-                  icon: const Icon(Icons.image_outlined),
-                  label: Text(l10n.exportImage),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _runExport(
+                            format: selectedFormat,
+                            mode: selectedMode,
+                            preserveBreaks: preserveBreaks,
+                            saveLocally: true,
+                          );
+                        },
+                        icon: const Icon(Icons.save_alt),
+                        label: Text(isAr ? 'حفظ على الجهاز' : 'Save locally'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _runExport(
+                            format: selectedFormat,
+                            mode: selectedMode,
+                            preserveBreaks: preserveBreaks,
+                            saveLocally: false,
+                          );
+                        },
+                        icon: const Icon(Icons.share_outlined),
+                        label: Text(isAr ? 'مشاركة' : 'Share'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -383,6 +491,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     required ExportFormat format,
     required ExportLayoutMode mode,
     required bool preserveBreaks,
+    required bool saveLocally,
   }) async {
     final pages = _pages;
     if (pages == null || pages.isEmpty) return;
@@ -400,13 +509,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 ),
           )
           .toList();
+      final formatting = ref.read(exportFormattingProvider);
       final options = ExportOptions(
         mode: mode,
         format: format,
         preserveLineBreaks: preserveBreaks,
+        formatting: formatting,
       );
 
-      final file = switch (format) {
+      final File file = switch (format) {
         ExportFormat.docx =>
           await ExportService(keyStorage: SecureKeyStorage()).exportDocx(
             documentTitle: 'u3_raqmi_doc',
@@ -425,7 +536,37 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           ),
       };
 
-      await Share.shareXFiles([XFile(file.path)]);
+      if (saveLocally) {
+        final ext = switch (format) {
+          ExportFormat.docx => 'docx',
+          ExportFormat.pdf => 'pdf',
+          ExportFormat.image => 'png',
+        };
+        final bytes = await file.readAsBytes();
+        final fileName =
+            'u3_raqmi_${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: 'حفظ الملف على الجهاز',
+          fileName: fileName,
+          bytes: bytes,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              savedPath != null
+                  ? 'تم حفظ الملف بنجاح: $savedPath'
+                  : 'تم حفظ نسخة داخل ملفات التطبيق: ${file.path}',
+            ),
+            action: SnackBarAction(
+              label: 'مشاركة',
+              onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            ),
+          ),
+        );
+      } else {
+        await Share.shareXFiles([XFile(file.path)]);
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -464,6 +605,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           readingDirection: 'rtl',
         );
     final uncertain = layout.uncertainWords;
+    final failedCount =
+        pages.where((p) => p.layout?.engineUsed == 'gemini_failed').length;
     final textDir =
         layout.readingDirection == 'ltr' ? TextDirection.ltr : TextDirection.rtl;
 
@@ -513,6 +656,35 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       ),
       body: Column(
         children: [
+          if (failedCount > 0)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              color: Colors.red.withOpacity(0.14),
+              child: Row(
+                children: [
+                  const Icon(Icons.wifi_off, color: Colors.red),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isAr
+                          ? 'فشل الاتصال بـ Gemini في $failedCount صفحة (لم تُستبدل بنص محلي مشوّه)'
+                          : '$failedCount page(s) failed Gemini OCR',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _retryingFailed ? null : _retryFailedPages,
+                    child: _retryingFailed
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(isAr ? 'إعادة المحاولة' : 'Retry'),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Row(

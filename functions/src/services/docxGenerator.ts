@@ -2,15 +2,18 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  Footer,
   FrameAnchorType,
   HeadingLevel,
   Packer,
   PageBreak,
+  PageNumber,
   Paragraph,
   Table,
   TableCell,
   TableRow,
   TextRun,
+  UnderlineType,
   WidthType,
 } from "docx";
 import { OcrBlock, PageLayout, TableData } from "../types/layout";
@@ -28,12 +31,21 @@ export const SUPPORTED_ARABIC_FONTS = [
   "Amiri",
 ] as const;
 
+export interface ExportFormattingPayload {
+  styleHeadingsColorUnderline?: boolean;
+  autoNumberPages?: boolean;
+  paragraphListStyle?: "none" | "numbered" | "bullets";
+  addPageBorder?: boolean;
+  includeDateTimeFooter?: boolean;
+}
+
 export interface ExportDocxPayload {
   title: string;
   mode: "flow" | "exactPosition";
   preserveLineBreaks: boolean;
   arabicFontFamily: string;
   arabicLocale: string;
+  formatting?: ExportFormattingPayload;
   pages: PageLayout[];
 }
 
@@ -103,7 +115,9 @@ function buildTextRuns(
   arabicLocale: string,
   sizeHalfPt: number,
   bold: boolean,
-  strike: boolean
+  strike: boolean,
+  underline = false,
+  color?: string
 ): TextRun[] {
   return splitByScript(text, dir).map(
     (r) =>
@@ -121,6 +135,8 @@ function buildTextRuns(
         bold,
         boldComplexScript: bold,
         strike,
+        underline: underline ? { type: UnderlineType.SINGLE } : undefined,
+        color,
         language: {
           value: "en-US",
           bidirectional: arabicLocale,
@@ -187,6 +203,7 @@ export async function generateDocxBuffer(
 ): Promise<Buffer> {
   const fontFamily = payload.arabicFontFamily || "Arial";
   const arabicLocale = payload.arabicLocale || "ar-EG";
+  const fmt = payload.formatting || {};
   const isExact = payload.mode === "exactPosition";
   const firstPage = payload.pages[0];
   const pageWidthTwips = Math.round(
@@ -196,6 +213,12 @@ export async function generateDocxBuffer(
     (firstPage?.physicalHeightMm || 297) * MM_TO_TWIPS
   );
   const children: (Paragraph | Table)[] = [];
+  let paragraphCounter = 0;
+  const hasExistingPageNumbers = payload.pages.some((p) =>
+    (p.blocks || []).some(
+      (b) => b.type === "pageNumber" || b.type === "page_number"
+    )
+  );
 
   payload.pages.forEach((page, pageIndex) => {
     const pw = Math.round((page.physicalWidthMm || 210) * MM_TO_TWIPS);
@@ -211,9 +234,23 @@ export async function generateDocxBuffer(
 
       const sizeHalfPt = fontHalfPoints(block);
       const isHeading = block.type === "heading";
+      const styleHeading = isHeading && !!fmt.styleHeadingsColorUnderline;
       const lineTexts = payload.preserveLineBreaks
         ? (block.lines || []).map((l) => l.text)
         : [(block.lines || []).map((l) => l.text).join(" ")];
+
+      if (
+        block.type === "paragraph" &&
+        lineTexts.length > 0 &&
+        lineTexts[0].trim().length > 0
+      ) {
+        if (fmt.paragraphListStyle === "numbered") {
+          paragraphCounter += 1;
+          lineTexts[0] = `${paragraphCounter}. ${lineTexts[0]}`;
+        } else if (fmt.paragraphListStyle === "bullets") {
+          lineTexts[0] = `• ${lineTexts[0]}`;
+        }
+      }
 
       if (isExact && block.box) {
         // Exact-position mode: positioned Word frame anchored to page coordinates.
@@ -249,7 +286,9 @@ export async function generateDocxBuffer(
               arabicLocale,
               sizeHalfPt,
               isHeading,
-              false
+              false,
+              styleHeading,
+              styleHeading ? "0F4C5C" : undefined
             ),
           })
         );
@@ -277,7 +316,9 @@ export async function generateDocxBuffer(
               arabicLocale,
               sizeHalfPt,
               isHeading,
-              hasStrike
+              hasStrike,
+              styleHeading,
+              styleHeading ? "0F4C5C" : undefined
             ),
           })
         );
@@ -289,8 +330,43 @@ export async function generateDocxBuffer(
     }
   });
 
+  const footerRuns: TextRun[] = [
+    new TextRun({
+      text: "U3M degitizer app",
+      size: 16,
+      sizeComplexScript: 16,
+      color: "666666",
+    }),
+  ];
+  if (fmt.includeDateTimeFooter) {
+    footerRuns.push(
+      new TextRun({
+        text: `  |  ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
+        size: 16,
+        sizeComplexScript: 16,
+        color: "666666",
+      })
+    );
+  }
+  if (fmt.autoNumberPages && !hasExistingPageNumbers) {
+    footerRuns.push(
+      new TextRun({
+        text: "  |  ",
+        size: 16,
+        sizeComplexScript: 16,
+        color: "666666",
+      }),
+      new TextRun({
+        children: [PageNumber.CURRENT],
+        size: 16,
+        sizeComplexScript: 16,
+        color: "666666",
+      })
+    );
+  }
+
   const doc = new Document({
-    creator: "u3 raqmi رقمى",
+    creator: "U3M degitizer app",
     title: payload.title,
     sections: [
       {
@@ -300,8 +376,16 @@ export async function generateDocxBuffer(
               width: pageWidthTwips,
               height: pageHeightTwips,
             },
+            borders: fmt.addPageBorder
+              ? {
+                  pageBorderTop: { style: BorderStyle.SINGLE, size: 12, space: 24, color: "0F4C5C" },
+                  pageBorderBottom: { style: BorderStyle.SINGLE, size: 12, space: 24, color: "0F4C5C" },
+                  pageBorderLeft: { style: BorderStyle.SINGLE, size: 12, space: 24, color: "0F4C5C" },
+                  pageBorderRight: { style: BorderStyle.SINGLE, size: 12, space: 24, color: "0F4C5C" },
+                }
+              : undefined,
             margin: isExact
-              ? { top: 0, right: 0, bottom: 0, left: 0 }
+              ? { top: 0, right: 0, bottom: 720, left: 0 }
               : {
                   top: Math.round((firstPage?.margins?.top ?? 0.06) * pageHeightTwips),
                   bottom: Math.round((firstPage?.margins?.bottom ?? 0.06) * pageHeightTwips),
@@ -309,6 +393,16 @@ export async function generateDocxBuffer(
                   right: Math.round((firstPage?.margins?.right ?? 0.06) * pageWidthTwips),
                 },
           },
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: footerRuns,
+              }),
+            ],
+          }),
         },
         children,
       },
