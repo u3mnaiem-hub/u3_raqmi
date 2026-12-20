@@ -32,6 +32,7 @@ export const SUPPORTED_ARABIC_FONTS = [
 ] as const;
 
 export interface ExportFormattingPayload {
+  smartReflowLayout?: boolean;
   styleHeadingsColorUnderline?: boolean;
   autoNumberPages?: boolean;
   paragraphListStyle?: "none" | "numbered" | "bullets";
@@ -204,14 +205,11 @@ export async function generateDocxBuffer(
   const fontFamily = payload.arabicFontFamily || "Arial";
   const arabicLocale = payload.arabicLocale || "ar-EG";
   const fmt = payload.formatting || {};
-  const isExact = payload.mode === "exactPosition";
-  const firstPage = payload.pages[0];
-  const pageWidthTwips = Math.round(
-    (firstPage?.physicalWidthMm || 210) * MM_TO_TWIPS
-  );
-  const pageHeightTwips = Math.round(
-    (firstPage?.physicalHeightMm || 297) * MM_TO_TWIPS
-  );
+  const smartA4 = fmt.smartReflowLayout !== false;
+  const isExact = !smartA4 && payload.mode === "exactPosition";
+  // Standard A4 size in twips (210mm x 297mm)
+  const pageWidthTwips = 11906;
+  const pageHeightTwips = 16838;
   const children: (Paragraph | Table)[] = [];
   let paragraphCounter = 0;
   const hasExistingPageNumbers = payload.pages.some((p) =>
@@ -235,9 +233,16 @@ export async function generateDocxBuffer(
       const sizeHalfPt = fontHalfPoints(block);
       const isHeading = block.type === "heading";
       const styleHeading = isHeading && !!fmt.styleHeadingsColorUnderline;
-      const lineTexts = payload.preserveLineBreaks
-        ? (block.lines || []).map((l) => l.text)
-        : [(block.lines || []).map((l) => l.text).join(" ")];
+      const lineTexts =
+        !smartA4 && payload.preserveLineBreaks
+          ? (block.lines || []).map((l) => l.text)
+          : [
+              (block.lines || [])
+                .map((l) => l.text.trim())
+                .filter((t) => t.length > 0)
+                .join(" ")
+                .replace(/\s{2,}/g, " "),
+            ];
 
       if (
         block.type === "paragraph" &&
@@ -303,7 +308,10 @@ export async function generateDocxBuffer(
         children.push(
           new Paragraph({
             bidirectional: isRtl,
-            alignment: mapAlignment(block.alignment, isRtl),
+            alignment:
+              smartA4 && block.type === "paragraph" && lineText.length > 45
+                ? AlignmentType.BOTH
+                : mapAlignment(block.alignment, isRtl),
             heading: isHeading ? HeadingLevel.HEADING_2 : undefined,
             spacing: {
               before: (block.spaceBeforePt || 0) * 20,
@@ -325,7 +333,7 @@ export async function generateDocxBuffer(
       });
     }
 
-    if (pageIndex < payload.pages.length - 1) {
+    if (!smartA4 && pageIndex < payload.pages.length - 1) {
       children.push(new Paragraph({ children: [new PageBreak()] }));
     }
   });
@@ -386,12 +394,7 @@ export async function generateDocxBuffer(
               : undefined,
             margin: isExact
               ? { top: 0, right: 0, bottom: 720, left: 0 }
-              : {
-                  top: Math.round((firstPage?.margins?.top ?? 0.06) * pageHeightTwips),
-                  bottom: Math.round((firstPage?.margins?.bottom ?? 0.06) * pageHeightTwips),
-                  left: Math.round((firstPage?.margins?.left ?? 0.06) * pageWidthTwips),
-                  right: Math.round((firstPage?.margins?.right ?? 0.06) * pageWidthTwips),
-                },
+              : { top: 900, right: 900, bottom: 900, left: 900 },
           },
         },
         footers: {

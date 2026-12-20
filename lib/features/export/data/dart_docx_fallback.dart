@@ -14,7 +14,51 @@ import '../domain/export_options.dart';
 /// optional page borders (`w:pgBorders`), auto page numbers, paragraph bullets/numbers,
 /// optional date/time footer, and mandatory "U3M degitizer app" page footer.
 class DartDocxFallback {
-  static const double _mmToTwips = 56.6929;
+  // Standard A4 size in OOXML twips (210mm x 297mm)
+  static const int _a4WidthTwips = 11906;
+  static const int _a4HeightTwips = 16838;
+
+  static final RegExp _sentenceEndRe = RegExp(r'[.!؟?։:؛]\s*$');
+
+  /// Merges consecutive body paragraph blocks when a sentence was visually split
+  /// across blocks on a narrower source page so A4 width is utilized cleanly.
+  List<OcrBlock> _reflowBlocksForA4(List<OcrBlock> blocks) {
+    final result = <OcrBlock>[];
+    for (final block in blocks) {
+      if (block.type == BlockType.paragraph &&
+          result.isNotEmpty &&
+          result.last.type == BlockType.paragraph &&
+          result.last.direction == block.direction) {
+        final prevText = _joinLinesCleanly(result.last.lines);
+        final currText = _joinLinesCleanly(block.lines);
+        if (prevText.isNotEmpty &&
+            currText.isNotEmpty &&
+            !_sentenceEndRe.hasMatch(prevText)) {
+          final mergedText = '$prevText $currText';
+          result[result.length - 1] = result.last.copyWith(
+            lines: [
+              OcrLine(
+                text: mergedText,
+                box: result.last.box,
+                direction: result.last.direction,
+              ),
+            ],
+          );
+          continue;
+        }
+      }
+      result.add(block);
+    }
+    return result;
+  }
+
+  String _joinLinesCleanly(List<OcrLine> lines) {
+    final raw = lines
+        .map((l) => l.text.trim())
+        .where((t) => t.isNotEmpty)
+        .join(' ');
+    return raw.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
 
   Uint8List generateMinimalDocx({
     required String documentTitle,
@@ -113,20 +157,23 @@ class DartDocxFallback {
     required ExportOptions options,
   }) {
     final body = StringBuffer();
-    final isExact = options.mode == ExportLayoutMode.exactPosition;
     final fmt = options.formatting;
-    final firstPage = pages.isEmpty ? null : pages.first;
-    final pw = ((firstPage?.physicalWidthMm ?? 210) * _mmToTwips).round();
-    final ph = ((firstPage?.physicalHeightMm ?? 297) * _mmToTwips).round();
+    final smartA4 = fmt.smartReflowLayout;
+    final isExact = !smartA4 && options.mode == ExportLayoutMode.exactPosition;
+    // Always enforce standard A4 paper size for Word exports!
+    const int pw = _a4WidthTwips;
+    const int ph = _a4HeightTwips;
 
     int paragraphCounter = 0;
 
     for (var pi = 0; pi < pages.length; pi++) {
       final page = pages[pi];
-      final pageW = (page.physicalWidthMm * _mmToTwips).round();
-      final pageH = (page.physicalHeightMm * _mmToTwips).round();
+      const int pageW = _a4WidthTwips;
+      const int pageH = _a4HeightTwips;
+      final effectiveBlocks =
+          smartA4 ? _reflowBlocksForA4(page.blocks) : page.blocks;
 
-      for (final block in page.blocks) {
+      for (final block in effectiveBlocks) {
         if (block.type == BlockType.table && block.tableData != null) {
           body.write(_buildTableXml(block.tableData!, options));
           continue;
@@ -136,22 +183,31 @@ class DartDocxFallback {
         final isHeading = block.type == BlockType.heading;
         final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
 
-        final jc = switch (block.alignment) {
-          TextAlignment.center => 'center',
-          TextAlignment.justify => 'both',
-          TextAlignment.left => isRtl ? 'end' : 'start',
-          TextAlignment.right => isRtl ? 'start' : 'end',
-        };
+        final lineTexts = (smartA4 || !options.preserveLineBreaks)
+            ? [_joinLinesCleanly(block.lines)]
+            : block.lines.map((l) => l.text).toList();
+
+        // In Smart A4 mode, justify multi-word body paragraphs to fill full A4 width
+        final String jc;
+        if (smartA4 &&
+            block.type == BlockType.paragraph &&
+            lineTexts.isNotEmpty &&
+            lineTexts.first.length > 45) {
+          jc = 'both';
+        } else {
+          jc = switch (block.alignment) {
+            TextAlignment.center => 'center',
+            TextAlignment.justify => 'both',
+            TextAlignment.left => isRtl ? 'end' : 'start',
+            TextAlignment.right => isRtl ? 'start' : 'end',
+          };
+        }
         final fontSizeHalfPt = switch (block.fontSizeClass) {
           FontSizeClass.title => 36,
           FontSizeClass.large => 28,
           FontSizeClass.small => 20,
           FontSizeClass.normal => isHeading ? 30 : 24,
         };
-
-        final lineTexts = options.preserveLineBreaks
-            ? block.lines.map((l) => l.text).toList()
-            : [block.lines.map((l) => l.text).join(' ')];
 
         // Optional paragraph numbering or bullets (only for body paragraphs)
         if (block.type == BlockType.paragraph &&
@@ -222,14 +278,16 @@ class DartDocxFallback {
           body.write('</w:p>');
         }
       }
-      if (pi < pages.length - 1) {
+      // In Smart A4 mode, let paragraphs flow naturally across A4 pages without
+      // forcing premature page breaks when original pages were small/sparse.
+      if (!smartA4 && pi < pages.length - 1) {
         body.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
       }
     }
 
     final marginXml = isExact
         ? '<w:pgMar w:top="0" w:right="0" w:bottom="720" w:left="0" w:footer="360"/>'
-        : '<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:footer="540"/>';
+        : '<w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900" w:footer="480"/>';
 
     final pageBorderXml = fmt.addPageBorder
         ? '<w:pgBorders w:offsetFrom="page">'

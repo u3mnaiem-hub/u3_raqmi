@@ -6,12 +6,18 @@ enum ParagraphListStyle { none, numbered, bullets }
 
 class ExportFormattingOptions {
   const ExportFormattingOptions({
+    this.smartReflowLayout = true,
     this.styleHeadingsColorUnderline = false,
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
     this.includeDateTimeFooter = false,
   });
+
+  /// true = Smart app A4 reflow (fills full A4 page width naturally without
+  /// narrow source-paper line wraps).
+  /// false = Strict original page layout & original line breaks.
+  final bool smartReflowLayout;
 
   /// Write headings in a distinct accent color (#0F4C5C) and underlined.
   final bool styleHeadingsColorUnderline;
@@ -32,6 +38,7 @@ class ExportFormattingOptions {
   static const String mandatoryFooterText = 'U3M degitizer app';
 
   ExportFormattingOptions copyWith({
+    bool? smartReflowLayout,
     bool? styleHeadingsColorUnderline,
     bool? autoNumberPages,
     ParagraphListStyle? paragraphListStyle,
@@ -39,6 +46,7 @@ class ExportFormattingOptions {
     bool? includeDateTimeFooter,
   }) {
     return ExportFormattingOptions(
+      smartReflowLayout: smartReflowLayout ?? this.smartReflowLayout,
       styleHeadingsColorUnderline:
           styleHeadingsColorUnderline ?? this.styleHeadingsColorUnderline,
       autoNumberPages: autoNumberPages ?? this.autoNumberPages,
@@ -50,6 +58,7 @@ class ExportFormattingOptions {
   }
 
   Map<String, dynamic> toJson() => {
+        'smartReflowLayout': smartReflowLayout,
         'styleHeadingsColorUnderline': styleHeadingsColorUnderline,
         'autoNumberPages': autoNumberPages,
         'paragraphListStyle': paragraphListStyle.name,

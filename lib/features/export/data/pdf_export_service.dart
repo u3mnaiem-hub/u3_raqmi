@@ -34,6 +34,7 @@ class PdfExportService {
     }
 
     final fmt = options.formatting;
+    final smartA4 = fmt.smartReflowLayout;
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
 
     final theme = regularFont != null
@@ -80,10 +81,12 @@ class PdfExportService {
       final page = pages[pi];
       final hasExistingPageNum =
           page.blocks.any((b) => b.type == BlockType.pageNumber);
-      final pageFormat = PdfPageFormat(
-        page.physicalWidthMm * PdfPageFormat.mm,
-        page.physicalHeightMm * PdfPageFormat.mm,
-      );
+      final pageFormat = smartA4
+          ? PdfPageFormat.a4
+          : PdfPageFormat(
+              page.physicalWidthMm * PdfPageFormat.mm,
+              page.physicalHeightMm * PdfPageFormat.mm,
+            );
 
       final pageDecoration = fmt.addPageBorder
           ? pw.BoxDecoration(
@@ -91,7 +94,7 @@ class PdfExportService {
             )
           : null;
 
-      if (options.mode == ExportLayoutMode.exactPosition) {
+      if (!smartA4 && options.mode == ExportLayoutMode.exactPosition) {
         pdf.addPage(
           pw.Page(
             pageFormat: pageFormat,
@@ -180,8 +183,12 @@ class PdfExportService {
                 buildFooterWidget(ctx.pageNumber, hasExistingPageNum),
             build: (ctx) => page.blocks.map((block) {
               var text = block.plainText(
-                preserveLineBreaks: options.preserveLineBreaks,
+                preserveLineBreaks:
+                    smartA4 ? false : options.preserveLineBreaks,
               );
+              if (smartA4) {
+                text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+              }
               if (block.type == BlockType.paragraph && text.trim().isNotEmpty) {
                 if (fmt.paragraphListStyle == ParagraphListStyle.numbered) {
                   paragraphCounter++;
@@ -201,6 +208,11 @@ class PdfExportService {
                       : pw.TextDirection.ltr,
                   child: pw.Text(
                     text,
+                    textAlign: (smartA4 &&
+                            block.type == BlockType.paragraph &&
+                            text.length > 45)
+                        ? pw.TextAlign.justify
+                        : null,
                     style: pw.TextStyle(
                       font:
                           isHeading ? (boldFont ?? regularFont) : regularFont,

@@ -136,6 +136,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
+          ListTile(
+            title: Text(
+              isAr ? 'نظام التخطيط والورق' : 'Page Layout Mode',
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(
+                    value: true,
+                    icon: const Icon(Icons.auto_awesome_outlined),
+                    label: Text(
+                      isAr ? 'التنسيق الذكي (A4)' : 'Smart A4 Reflow',
+                    ),
+                  ),
+                  ButtonSegment(
+                    value: false,
+                    icon: const Icon(Icons.article_outlined),
+                    label: Text(
+                      isAr ? 'تنسيق الصفحة الأصلية' : 'Original Layout',
+                    ),
+                  ),
+                ],
+                selected: {fmt.smartReflowLayout},
+                onSelectionChanged: (s) =>
+                    updateFmt(fmt.copyWith(smartReflowLayout: s.first)),
+              ),
+            ),
+          ),
           SwitchListTile(
             title: Text(
               isAr
