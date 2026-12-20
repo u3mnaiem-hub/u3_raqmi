@@ -4,10 +4,12 @@ import {
   Document,
   Footer,
   FrameAnchorType,
+  Header,
   HeadingLevel,
   Packer,
   PageBreak,
   PageNumber,
+  PageOrientation,
   Paragraph,
   Table,
   TableCell,
@@ -33,6 +35,13 @@ export const SUPPORTED_ARABIC_FONTS = [
 
 export interface ExportFormattingPayload {
   smartReflowLayout?: boolean;
+  paperSize?: "a4" | "a5" | "letter" | "legal";
+  orientation?: "portrait" | "landscape";
+  marginMm?: number;
+  footerHeightMm?: number;
+  headerMode?: "none" | "firstPageOnly" | "allPages";
+  headerText?: string;
+  includeSourceImages?: boolean;
   styleHeadingsColorUnderline?: boolean;
   autoNumberPages?: boolean;
   paragraphListStyle?: "none" | "numbered" | "bullets";
@@ -207,9 +216,19 @@ export async function generateDocxBuffer(
   const fmt = payload.formatting || {};
   const smartA4 = fmt.smartReflowLayout !== false;
   const isExact = !smartA4 && payload.mode === "exactPosition";
-  // Standard A4 size in twips (210mm x 297mm)
-  const pageWidthTwips = 11906;
-  const pageHeightTwips = 16838;
+  const paperMap: Record<string, [number, number]> = {
+    a4: [210, 297],
+    a5: [148, 210],
+    letter: [215.9, 279.4],
+    legal: [215.9, 355.6],
+  };
+  const [baseW, baseH] = paperMap[fmt.paperSize || "a4"] || paperMap.a4;
+  const isLandscape = fmt.orientation === "landscape";
+  const pageWidthTwips = Math.round((isLandscape ? baseH : baseW) * MM_TO_TWIPS);
+  const pageHeightTwips = Math.round((isLandscape ? baseW : baseH) * MM_TO_TWIPS);
+  const marginTwips = Math.round((fmt.marginMm ?? 16) * MM_TO_TWIPS);
+  const footerTwips = Math.round((fmt.footerHeightMm ?? 10) * MM_TO_TWIPS);
+  const bottomMarginTwips = Math.max(marginTwips, footerTwips + 360);
   const children: (Paragraph | Table)[] = [];
   let paragraphCounter = 0;
   const hasExistingPageNumbers = payload.pages.some((p) =>
@@ -224,6 +243,14 @@ export async function generateDocxBuffer(
 
     for (const block of page.blocks || []) {
       const isRtl = block.direction === "rtl";
+      const isVisual =
+        block.type === "figure" ||
+        block.type === "drawing" ||
+        block.type === "signature" ||
+        block.type === "stamp";
+      if (isVisual && fmt.includeSourceImages === false) {
+        continue;
+      }
 
       if (block.type === "table" && block.tableData) {
         children.push(buildTable(block.tableData, fontFamily, arabicLocale));
@@ -373,16 +400,56 @@ export async function generateDocxBuffer(
     );
   }
 
+  const hasHeader =
+    fmt.headerMode !== "none" &&
+    fmt.headerMode !== undefined &&
+    Boolean(fmt.headerText && fmt.headerText.trim().length > 0);
+  const headerObj = hasHeader
+    ? new Header({
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            children: buildTextRuns(
+              fmt.headerText!.trim(),
+              "rtl",
+              fontFamily,
+              arabicLocale,
+              20,
+              true,
+              false,
+              false,
+              "0F4C5C"
+            ),
+          }),
+        ],
+      })
+    : undefined;
+
+  const mandatoryFooterObj = new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: footerRuns,
+      }),
+    ],
+  });
+
+  const firstPageHeaderOnly = hasHeader && fmt.headerMode === "firstPageOnly";
+
   const doc = new Document({
     creator: "U3M degitizer app",
     title: payload.title,
     sections: [
       {
         properties: {
+          titlePage: firstPageHeaderOnly,
           page: {
             size: {
               width: pageWidthTwips,
               height: pageHeightTwips,
+              orientation: isLandscape
+                ? PageOrientation.LANDSCAPE
+                : PageOrientation.PORTRAIT,
             },
             borders: fmt.addPageBorder
               ? {
@@ -393,20 +460,24 @@ export async function generateDocxBuffer(
                 }
               : undefined,
             margin: isExact
-              ? { top: 0, right: 0, bottom: 720, left: 0 }
-              : { top: 900, right: 900, bottom: 900, left: 900 },
+              ? { top: 0, right: 0, bottom: bottomMarginTwips, left: 0, footer: footerTwips }
+              : {
+                  top: marginTwips,
+                  right: marginTwips,
+                  bottom: bottomMarginTwips,
+                  left: marginTwips,
+                  footer: footerTwips,
+                },
           },
         },
-        footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                children: footerRuns,
-              }),
-            ],
-          }),
-        },
+        headers: headerObj
+          ? firstPageHeaderOnly
+            ? { first: headerObj }
+            : { default: headerObj }
+          : undefined,
+        footers: firstPageHeaderOnly
+          ? { default: mandatoryFooterObj, first: mandatoryFooterObj }
+          : { default: mandatoryFooterObj },
         children,
       },
     ],

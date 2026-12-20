@@ -26,12 +26,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _geminiKeyCtrl = TextEditingController();
   final _visionKeyCtrl = TextEditingController();
   final _backendUrlCtrl = TextEditingController();
+  final _headerTextCtrl = TextEditingController();
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
 
   @override
   void initState() {
     super.initState();
+    _headerTextCtrl.text = ref.read(exportFormattingProvider).headerText;
     _load();
   }
 
@@ -61,6 +63,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _geminiKeyCtrl.dispose();
     _visionKeyCtrl.dispose();
     _backendUrlCtrl.dispose();
+    _headerTextCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
   }
@@ -129,7 +132,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             child: Text(
-              isAr ? 'تنسيق الملف المُصدَّر (Word / PDF)' : 'Export Document Formatting',
+              isAr
+                  ? 'تنسيق وإعدادات الصفحة (Word / PDF)'
+                  : 'Export Page & Formatting Settings',
               style: Theme.of(context)
                   .textTheme
                   .titleMedium
@@ -137,9 +142,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           ListTile(
-            title: Text(
-              isAr ? 'نظام التخطيط والورق' : 'Page Layout Mode',
-            ),
+            title: Text(isAr ? 'نظام التخطيط والورق' : 'Page Layout Mode'),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 8),
               child: SegmentedButton<bool>(
@@ -147,16 +150,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ButtonSegment(
                     value: true,
                     icon: const Icon(Icons.auto_awesome_outlined),
-                    label: Text(
-                      isAr ? 'التنسيق الذكي (A4)' : 'Smart A4 Reflow',
-                    ),
+                    label: Text(isAr ? 'التنسيق الذكي' : 'Smart Reflow'),
                   ),
                   ButtonSegment(
                     value: false,
                     icon: const Icon(Icons.article_outlined),
-                    label: Text(
-                      isAr ? 'تنسيق الصفحة الأصلية' : 'Original Layout',
-                    ),
+                    label: Text(isAr ? 'تنسيق الصفحة الأصلية' : 'Original'),
                   ),
                 ],
                 selected: {fmt.smartReflowLayout},
@@ -164,6 +163,131 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     updateFmt(fmt.copyWith(smartReflowLayout: s.first)),
               ),
             ),
+          ),
+          ListTile(
+            title: Text(isAr ? 'حجم الورق (الافتراضي A4)' : 'Paper Size (default A4)'),
+            trailing: DropdownButton<PaperSizeOption>(
+              value: fmt.paperSize,
+              onChanged: (v) {
+                if (v != null) updateFmt(fmt.copyWith(paperSize: v));
+              },
+              items: PaperSizeOption.values
+                  .map(
+                    (p) => DropdownMenuItem(
+                      value: p,
+                      child: Text(p.label),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+          ListTile(
+            title: Text(isAr ? 'اتجاه الصفحة' : 'Page Orientation'),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SegmentedButton<PageOrientationOption>(
+                segments: [
+                  ButtonSegment(
+                    value: PageOrientationOption.portrait,
+                    icon: const Icon(Icons.stay_current_portrait),
+                    label: Text(isAr ? 'طولي' : 'Portrait'),
+                  ),
+                  ButtonSegment(
+                    value: PageOrientationOption.landscape,
+                    icon: const Icon(Icons.stay_current_landscape),
+                    label: Text(isAr ? 'عرضي' : 'Landscape'),
+                  ),
+                ],
+                selected: {fmt.orientation},
+                onSelectionChanged: (s) =>
+                    updateFmt(fmt.copyWith(orientation: s.first)),
+              ),
+            ),
+          ),
+          ListTile(
+            title: Text(
+              isAr
+                  ? 'مساحة الهوامش: ${fmt.marginMm.round()} مم'
+                  : 'Page Margins: ${fmt.marginMm.round()} mm',
+            ),
+            subtitle: Slider(
+              min: 5,
+              max: 40,
+              divisions: 35,
+              value: fmt.marginMm.clamp(5, 40),
+              label: '${fmt.marginMm.round()} mm',
+              onChanged: (v) => updateFmt(fmt.copyWith(marginMm: v)),
+            ),
+          ),
+          ListTile(
+            title: Text(
+              isAr
+                  ? 'ارتفاع التذييل (Footer): ${fmt.footerHeightMm.round()} مم'
+                  : 'Footer Height: ${fmt.footerHeightMm.round()} mm',
+            ),
+            subtitle: Slider(
+              min: 5,
+              max: 30,
+              divisions: 25,
+              value: fmt.footerHeightMm.clamp(5, 30),
+              label: '${fmt.footerHeightMm.round()} mm',
+              onChanged: (v) => updateFmt(fmt.copyWith(footerHeightMm: v)),
+            ),
+          ),
+          ListTile(
+            title: Text(isAr ? 'رأس الصفحة (Header)' : 'Page Header'),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<PageHeaderMode>(
+                    segments: [
+                      ButtonSegment(
+                        value: PageHeaderMode.none,
+                        label: Text(isAr ? 'بدون' : 'None'),
+                      ),
+                      ButtonSegment(
+                        value: PageHeaderMode.firstPageOnly,
+                        label: Text(isAr ? 'الأولى فقط' : 'First Only'),
+                      ),
+                      ButtonSegment(
+                        value: PageHeaderMode.allPages,
+                        label: Text(isAr ? 'كل الصفحات' : 'All Pages'),
+                      ),
+                    ],
+                    selected: {fmt.headerMode},
+                    onSelectionChanged: (s) =>
+                        updateFmt(fmt.copyWith(headerMode: s.first)),
+                  ),
+                  if (fmt.headerMode != PageHeaderMode.none) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _headerTextCtrl,
+                      onChanged: (v) => updateFmt(fmt.copyWith(headerText: v)),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        labelText: isAr ? 'نص رأس الصفحة (Header)' : 'Header text',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          SwitchListTile(
+            title: Text(
+              isAr
+                  ? 'نقل الصور والأشكال كما هي من المصدر'
+                  : 'Include images/figures from source',
+            ),
+            subtitle: Text(
+              isAr
+                  ? 'عند الإيقاف يتم استثناء الصور وتصدير النصوص فقط'
+                  : 'When OFF, excludes images and exports text only',
+            ),
+            value: fmt.includeSourceImages,
+            onChanged: (v) => updateFmt(fmt.copyWith(includeSourceImages: v)),
           ),
           SwitchListTile(
             title: Text(

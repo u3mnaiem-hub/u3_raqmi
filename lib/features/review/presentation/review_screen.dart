@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
@@ -23,6 +24,7 @@ import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
 import '../../ocr/data/tesseract_offline_engine.dart';
 import '../../ocr/domain/ocr_engine.dart';
+import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
 import 'widgets/page_overlay_viewer.dart';
 import 'widgets/word_correction_sheet.dart';
@@ -498,18 +500,70 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
     setState(() => _exporting = true);
     try {
-      final layouts = pages
-          .map(
-            (p) =>
-                p.layout ??
-                const PageLayout(
-                  widthPx: 2480,
-                  heightPx: 3508,
-                  readingDirection: 'rtl',
-                ),
-          )
-          .toList();
       final formatting = ref.read(exportFormattingProvider);
+      final preprocessor = ImagePreprocessor();
+      final tempDir = await getTemporaryDirectory();
+
+      // If "includeSourceImages" is ON, crop any visual blocks (figures/stamps/signatures)
+      // straight from the source page image so DOCX/PDF embed them cleanly!
+      final layouts = <PageLayout>[];
+      for (final p in pages) {
+        final baseLayout = p.layout ??
+            const PageLayout(
+              widthPx: 2480,
+              heightPx: 3508,
+              readingDirection: 'rtl',
+            );
+        if (!formatting.includeSourceImages ||
+            !File(p.originalImagePath).existsSync()) {
+          layouts.add(baseLayout);
+          continue;
+        }
+        final updatedBlocks = <OcrBlock>[];
+        for (final b in baseLayout.blocks) {
+          if (b.isVisualRegion &&
+              (b.croppedImagePath == null ||
+                  !File(b.croppedImagePath!).existsSync())) {
+            try {
+              final cropBytes = await preprocessor.cropRegion(
+                imagePath: p.originalImagePath,
+                left: b.box.left,
+                top: b.box.top,
+                right: b.box.right,
+                bottom: b.box.bottom,
+                paddingFraction: 0.02,
+              );
+              final cropFile = File(
+                '${tempDir.path}/crop_${p.id}_${b.id}.png',
+              );
+              await cropFile.writeAsBytes(cropBytes, flush: true);
+              updatedBlocks.add(b.copyWith(croppedImagePath: cropFile.path));
+            } catch (_) {
+              updatedBlocks.add(b);
+            }
+          } else {
+            updatedBlocks.add(b);
+          }
+        }
+        layouts.add(
+          PageLayout(
+            widthPx: baseLayout.widthPx,
+            heightPx: baseLayout.heightPx,
+            physicalWidthMm: baseLayout.physicalWidthMm,
+            physicalHeightMm: baseLayout.physicalHeightMm,
+            orientationDegrees: baseLayout.orientationDegrees,
+            readingDirection: baseLayout.readingDirection,
+            margins: baseLayout.margins,
+            columnsCount: baseLayout.columnsCount,
+            hasRuledLines: baseLayout.hasRuledLines,
+            hasGrid: baseLayout.hasGrid,
+            blocks: updatedBlocks,
+            overallConfidence: baseLayout.overallConfidence,
+            engineUsed: baseLayout.engineUsed,
+          ),
+        );
+      }
+
       final options = ExportOptions(
         mode: mode,
         format: format,

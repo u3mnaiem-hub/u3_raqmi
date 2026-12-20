@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -9,19 +11,19 @@ import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 
 /// Full offline Dart DOCX generator with solid OOXML RTL/bidi support:
-/// `w:bidi`, `w:rtl`, `w:szCs`, `w:bCs`, `w:strike`, `w:u`, `w:color`, `w:lang`,
-/// RTL tables (`w:bidiVisual`), Exact-position frames (`w:framePr`),
-/// optional page borders (`w:pgBorders`), auto page numbers, paragraph bullets/numbers,
-/// optional date/time footer, and mandatory "U3M degitizer app" page footer.
+/// - Paper sizes (A4 default, A5, Letter, Legal) & Portrait/Landscape orientation
+/// - Custom margins & footer height
+/// - Optional Header (first page only or all pages)
+/// - Smart reflow vs Original layout
+/// - Optional embedded source images (figures/drawings/signatures/stamps) or text-only
+/// - Optional colored/underlined headings, paragraph numbers/bullets, page borders,
+///   auto page numbers, date/time footer, and mandatory "U3M degitizer app" footer.
 class DartDocxFallback {
-  // Standard A4 size in OOXML twips (210mm x 297mm)
-  static const int _a4WidthTwips = 11906;
-  static const int _a4HeightTwips = 16838;
+  static const double _mmToTwips = 56.6929;
+  static const int _emuPerMm = 36000;
 
   static final RegExp _sentenceEndRe = RegExp(r'[.!؟?։:؛]\s*$');
 
-  /// Merges consecutive body paragraph blocks when a sentence was visually split
-  /// across blocks on a narrower source page so A4 width is utilized cleanly.
   List<OcrBlock> _reflowBlocksForA4(List<OcrBlock> blocks) {
     final result = <OcrBlock>[];
     for (final block in blocks) {
@@ -66,30 +68,64 @@ class DartDocxFallback {
     required ExportOptions options,
   }) {
     final archive = Archive();
+    final fmt = options.formatting;
 
     final hasExistingPageNumbers = pages.any(
       (p) => p.blocks.any((b) => b.type == BlockType.pageNumber),
     );
+    final hasHeader =
+        fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
 
-    archive.addFile(_xmlFile('[Content_Types].xml', _contentTypesXml));
-    archive.addFile(_xmlFile('_rels/.rels', _rootRelsXml));
-    archive.addFile(_xmlFile('word/_rels/document.xml.rels', _documentRelsXml));
+    final mediaFiles = <String, Uint8List>{};
+    final mediaRelIds = <String, String>{}; // path -> rId
+
+    final documentXml = _buildDocumentXml(
+      pages: pages,
+      options: options,
+      hasHeader: hasHeader,
+      mediaFiles: mediaFiles,
+      mediaRelIds: mediaRelIds,
+    );
+
     archive.addFile(
       _xmlFile(
-        'word/footer1.xml',
-        _buildFooterXml(
-          options: options,
-          includeAutoPageNumber:
-              options.formatting.autoNumberPages && !hasExistingPageNumbers,
+        '[Content_Types].xml',
+        _buildContentTypesXml(
+          hasHeader: hasHeader,
+          hasPngMedia: mediaFiles.isNotEmpty,
+        ),
+      ),
+    );
+    archive.addFile(_xmlFile('_rels/.rels', _rootRelsXml));
+    archive.addFile(
+      _xmlFile(
+        'word/_rels/document.xml.rels',
+        _buildDocumentRelsXml(
+          hasHeader: hasHeader,
+          mediaRelIds: mediaRelIds,
         ),
       ),
     );
     archive.addFile(
       _xmlFile(
-        'word/document.xml',
-        _buildDocumentXml(pages: pages, options: options),
+        'word/footer1.xml',
+        _buildFooterXml(
+          options: options,
+          includeAutoPageNumber: fmt.autoNumberPages && !hasExistingPageNumbers,
+        ),
       ),
     );
+    if (hasHeader) {
+      archive.addFile(
+        _xmlFile('word/header1.xml', _buildHeaderXml(options: options)),
+      );
+    }
+    for (final entry in mediaFiles.entries) {
+      archive.addFile(
+        ArchiveFile(entry.key, entry.value.length, entry.value),
+      );
+    }
+    archive.addFile(_xmlFile('word/document.xml', documentXml));
 
     final encoded = ZipEncoder().encode(archive);
     return Uint8List.fromList(encoded ?? const []);
@@ -100,6 +136,19 @@ class DartDocxFallback {
     return ArchiveFile(path, bytes.length, bytes);
   }
 
+  String _buildHeaderXml({required ExportOptions options}) {
+    final text = options.formatting.headerText.trim();
+    final dir = BidiUtils.inferDirection(text);
+    final isRtl = dir == 'rtl';
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="center"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/></w:pBdr></w:pPr>
+    ${_buildRunsXml(text, dir, options, 20, isBold: true, isStrike: false, hexColor: '0F4C5C')}
+  </w:p>
+</w:hdr>''';
+  }
+
   String _buildFooterXml({
     required ExportOptions options,
     required bool includeAutoPageNumber,
@@ -108,7 +157,6 @@ class DartDocxFallback {
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final font = _esc(options.arabicFontFamily);
 
-    // Build footer runs: mandatory "U3M degitizer app" + optional date/time + optional PAGE field
     sb.write('<w:p><w:pPr><w:jc w:val="center"/></w:pPr>');
 
     // Mandatory app signature in small font (8pt = 16 half-points)
@@ -155,25 +203,59 @@ class DartDocxFallback {
   String _buildDocumentXml({
     required List<PageLayout> pages,
     required ExportOptions options,
+    required bool hasHeader,
+    required Map<String, Uint8List> mediaFiles,
+    required Map<String, String> mediaRelIds,
   }) {
     final body = StringBuffer();
     final fmt = options.formatting;
-    final smartA4 = fmt.smartReflowLayout;
-    final isExact = !smartA4 && options.mode == ExportLayoutMode.exactPosition;
-    // Always enforce standard A4 paper size for Word exports!
-    const int pw = _a4WidthTwips;
-    const int ph = _a4HeightTwips;
+    final smartReflow = fmt.smartReflowLayout;
+    final isExact = !smartReflow && options.mode == ExportLayoutMode.exactPosition;
+
+    final (wMm, hMm) = fmt.resolvedPageSizeMm;
+    final int pw = (wMm * _mmToTwips).round();
+    final int ph = (hMm * _mmToTwips).round();
+    final bool isLandscape = fmt.orientation == PageOrientationOption.landscape;
 
     int paragraphCounter = 0;
+    int imageCounter = 0;
 
     for (var pi = 0; pi < pages.length; pi++) {
       final page = pages[pi];
-      const int pageW = _a4WidthTwips;
-      const int pageH = _a4HeightTwips;
       final effectiveBlocks =
-          smartA4 ? _reflowBlocksForA4(page.blocks) : page.blocks;
+          smartReflow ? _reflowBlocksForA4(page.blocks) : page.blocks;
 
       for (final block in effectiveBlocks) {
+        // Handle visual blocks (figures/drawings/signatures/stamps)
+        if (block.isVisualRegion) {
+          if (!fmt.includeSourceImages) continue; // Exclude images
+          final imgPath = block.croppedImagePath;
+          if (imgPath != null && File(imgPath).existsSync()) {
+            imageCounter++;
+            final mediaPath = 'word/media/image_$imageCounter.png';
+            final rId = 'rIdImg$imageCounter';
+            mediaFiles[mediaPath] = File(imgPath).readAsBytesSync();
+            mediaRelIds['media/image_$imageCounter.png'] = rId;
+
+            final usableWmm = math.max(40.0, wMm - fmt.marginMm * 2);
+            final targetWmm =
+                (block.box.width * usableWmm).clamp(35.0, usableWmm);
+            final targetHmm =
+                (block.box.height * (hMm - fmt.marginMm * 2)).clamp(20.0, 140.0);
+            final cx = (targetWmm * _emuPerMm).round();
+            final cy = (targetHmm * _emuPerMm).round();
+            body.write(
+              _buildInlineImageParagraphXml(
+                rId: rId,
+                docPrId: imageCounter,
+                cx: cx,
+                cy: cy,
+              ),
+            );
+          }
+          continue;
+        }
+
         if (block.type == BlockType.table && block.tableData != null) {
           body.write(_buildTableXml(block.tableData!, options));
           continue;
@@ -183,13 +265,12 @@ class DartDocxFallback {
         final isHeading = block.type == BlockType.heading;
         final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
 
-        final lineTexts = (smartA4 || !options.preserveLineBreaks)
+        final lineTexts = (smartReflow || !options.preserveLineBreaks)
             ? [_joinLinesCleanly(block.lines)]
             : block.lines.map((l) => l.text).toList();
 
-        // In Smart A4 mode, justify multi-word body paragraphs to fill full A4 width
         final String jc;
-        if (smartA4 &&
+        if (smartReflow &&
             block.type == BlockType.paragraph &&
             lineTexts.isNotEmpty &&
             lineTexts.first.length > 45) {
@@ -202,6 +283,7 @@ class DartDocxFallback {
             TextAlignment.right => isRtl ? 'start' : 'end',
           };
         }
+
         final fontSizeHalfPt = switch (block.fontSizeClass) {
           FontSizeClass.title => 36,
           FontSizeClass.large => 28,
@@ -209,7 +291,6 @@ class DartDocxFallback {
           FontSizeClass.normal => isHeading ? 30 : 24,
         };
 
-        // Optional paragraph numbering or bullets (only for body paragraphs)
         if (block.type == BlockType.paragraph &&
             lineTexts.isNotEmpty &&
             lineTexts.first.trim().isNotEmpty) {
@@ -222,14 +303,12 @@ class DartDocxFallback {
         }
 
         if (isExact) {
-          final x = (block.box.left * pageW).round().clamp(0, pageW);
-          final y = (block.box.top * pageH).round().clamp(0, pageH);
-          final w = ((block.box.right - block.box.left) * pageW)
-              .round()
-              .clamp(720, pageW);
-          final h = ((block.box.bottom - block.box.top) * pageH)
-              .round()
-              .clamp(240, pageH);
+          final x = (block.box.left * pw).round().clamp(0, pw);
+          final y = (block.box.top * ph).round().clamp(0, ph);
+          final w =
+              ((block.box.right - block.box.left) * pw).round().clamp(720, pw);
+          final h =
+              ((block.box.bottom - block.box.top) * ph).round().clamp(240, ph);
           body.write('<w:p><w:pPr>');
           if (isRtl) body.write('<w:bidi/>');
           body.write('<w:jc w:val="$jc"/>');
@@ -278,16 +357,25 @@ class DartDocxFallback {
           body.write('</w:p>');
         }
       }
-      // In Smart A4 mode, let paragraphs flow naturally across A4 pages without
-      // forcing premature page breaks when original pages were small/sparse.
-      if (!smartA4 && pi < pages.length - 1) {
+
+      if (!smartReflow && pi < pages.length - 1) {
         body.write('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
       }
     }
 
+    final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
+    final footerTwips =
+        (fmt.footerHeightMm * _mmToTwips).round().clamp(280, 1800);
+    final bottomTwips = math.max(marginTwips, footerTwips + 360);
+    final headerTwips = hasHeader ? math.min(marginTwips, 480) : 360;
+
     final marginXml = isExact
-        ? '<w:pgMar w:top="0" w:right="0" w:bottom="720" w:left="0" w:footer="360"/>'
-        : '<w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900" w:footer="480"/>';
+        ? '<w:pgMar w:top="0" w:right="0" w:bottom="$bottomTwips" w:left="0" w:header="$headerTwips" w:footer="$footerTwips"/>'
+        : '<w:pgMar w:top="$marginTwips" w:right="$marginTwips" w:bottom="$bottomTwips" w:left="$marginTwips" w:header="$headerTwips" w:footer="$footerTwips"/>';
+
+    final pgSzXml = isLandscape
+        ? '<w:pgSz w:w="$pw" w:h="$ph" w:orient="landscape"/>'
+        : '<w:pgSz w:w="$pw" w:h="$ph"/>';
 
     final pageBorderXml = fmt.addPageBorder
         ? '<w:pgBorders w:offsetFrom="page">'
@@ -298,10 +386,52 @@ class DartDocxFallback {
             '</w:pgBorders>'
         : '';
 
+    final headerFooterRefs = StringBuffer();
+    if (hasHeader && fmt.headerMode == PageHeaderMode.firstPageOnly) {
+      headerFooterRefs
+          .write('<w:headerReference w:type="first" r:id="rIdHeader1"/>');
+      // Mandatory footer MUST appear on BOTH page 1 (first) and subsequent pages (default)!
+      headerFooterRefs
+          .write('<w:footerReference w:type="first" r:id="rIdFooter1"/>');
+      headerFooterRefs
+          .write('<w:footerReference w:type="default" r:id="rIdFooter1"/>');
+      headerFooterRefs.write('<w:titlePg/>');
+    } else {
+      if (hasHeader) {
+        headerFooterRefs
+            .write('<w:headerReference w:type="default" r:id="rIdHeader1"/>');
+      }
+      headerFooterRefs
+          .write('<w:footerReference w:type="default" r:id="rIdFooter1"/>');
+    }
+
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <w:body>$body<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter1"/><w:pgSz w:w="$pw" w:h="$ph"/>$marginXml$pageBorderXml<w:bidi/></w:sectPr></w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+  <w:body>$body<w:sectPr>$headerFooterRefs$pgSzXml$marginXml$pageBorderXml<w:bidi/></w:sectPr></w:body>
 </w:document>''';
+  }
+
+  String _buildInlineImageParagraphXml({
+    required String rId,
+    required int docPrId,
+    required int cx,
+    required int cy,
+  }) {
+    return '''<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>
+      <wp:inline distT="0" distB="0" distL="0" distR="0">
+        <wp:extent cx="$cx" cy="$cy"/>
+        <wp:docPr id="$docPrId" name="Image $docPrId"/>
+        <a:graphic>
+          <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+            <pic:pic>
+              <pic:nvPicPr><pic:cNvPr id="$docPrId" name="Image $docPrId"/><pic:cNvPicPr/></pic:nvPicPr>
+              <pic:blipFill><a:blip r:embed="$rId"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+              <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+            </pic:pic>
+          </a:graphicData>
+        </a:graphic>
+      </wp:inline>
+    </w:drawing></w:r></w:p>''';
   }
 
   String _buildRunsXml(
@@ -392,21 +522,55 @@ class DartDocxFallback {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
-  static const _contentTypesXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  String _buildContentTypesXml({
+    required bool hasHeader,
+    required bool hasPngMedia,
+  }) {
+    final extra = StringBuffer();
+    if (hasPngMedia) {
+      extra.write('<Default Extension="png" ContentType="image/png"/>');
+    }
+    if (hasHeader) {
+      extra.write(
+        '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
+      );
+    }
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  $extra
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>''';
+  }
+
+  String _buildDocumentRelsXml({
+    required bool hasHeader,
+    required Map<String, String> mediaRelIds,
+  }) {
+    final sb = StringBuffer();
+    sb.write(
+      '<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
+    );
+    if (hasHeader) {
+      sb.write(
+        '<Relationship Id="rIdHeader1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>',
+      );
+    }
+    for (final entry in mediaRelIds.entries) {
+      sb.write(
+        '<Relationship Id="${entry.value}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${entry.key}"/>',
+      );
+    }
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  $sb
+</Relationships>''';
+  }
 
   static const _rootRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>''';
-
-  static const _documentRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
 </Relationships>''';
 }
