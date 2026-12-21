@@ -344,6 +344,108 @@ class PdfExportService {
     return file;
   }
 
+  /// Searchable PDF (Section 7): enhanced/original scanned image as background
+  /// with an invisible positioned Arabic+English text layer for search & copy.
+  Future<File> exportSearchablePdf({
+    required String documentTitle,
+    required List<PageLayout> pages,
+    required List<String> pageImagePaths,
+    required ExportOptions options,
+  }) async {
+    pw.Font? regularFont;
+    try {
+      final regData = await rootBundle.load('assets/fonts/Amiri-Regular.ttf');
+      regularFont = pw.Font.ttf(regData);
+    } catch (_) {}
+
+    final fmt = options.formatting;
+    final (wMm, hMm) = fmt.resolvedPageSizeMm;
+    final pageFormat = PdfPageFormat(
+      wMm * PdfPageFormat.mm,
+      hMm * PdfPageFormat.mm,
+    );
+
+    final pdf = pw.Document(
+      title: documentTitle,
+      author: ExportFormattingOptions.mandatoryFooterText,
+    );
+
+    for (var pi = 0; pi < pages.length; pi++) {
+      final page = pages[pi];
+      final imgPath = pi < pageImagePaths.length ? pageImagePaths[pi] : null;
+      final imgBytes = (imgPath != null && File(imgPath).existsSync())
+          ? File(imgPath).readAsBytesSync()
+          : null;
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: pageFormat,
+          margin: pw.EdgeInsets.zero,
+          build: (ctx) => pw.Stack(
+            children: [
+              if (imgBytes != null)
+                pw.Positioned.fill(
+                  child: pw.Image(
+                    pw.MemoryImage(imgBytes),
+                    fit: pw.BoxFit.contain,
+                  ),
+                ),
+              // Invisible selectable/searchable text layer positioned by word/line boxes
+              ...page.blocks.expand((block) {
+                if (block.isVisualRegion) return const <pw.Widget>[];
+                return block.lines.map((line) {
+                  return pw.Positioned(
+                    left: line.box.left * pageFormat.width,
+                    top: line.box.top * pageFormat.height,
+                    child: pw.Opacity(
+                      opacity: 0.01,
+                      child: pw.Directionality(
+                        textDirection: line.direction == 'rtl'
+                            ? pw.TextDirection.rtl
+                            : pw.TextDirection.ltr,
+                        child: pw.Text(
+                          line.text,
+                          style: pw.TextStyle(
+                            font: regularFont,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                });
+              }),
+              pw.Positioned(
+                left: 12,
+                right: 12,
+                bottom: 6,
+                child: pw.Center(
+                  child: pw.Text(
+                    ExportFormattingOptions.mandatoryFooterText,
+                    style: pw.TextStyle(
+                      font: regularFont,
+                      fontSize: 7,
+                      color: _footerGrey,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final dir = await getApplicationDocumentsDirectory();
+    final safeName =
+        documentTitle.replaceAll(RegExp(r'[^\w\u0600-\u06FF-]+'), '_');
+    final file = File(
+      '${dir.path}/${safeName}_searchable_${DateTime.now().millisecondsSinceEpoch}.pdf',
+    );
+    await file.writeAsBytes(await pdf.save(), flush: true);
+    return file;
+  }
+
   /// Renders the Arabic/English reconstructed document into a crisp PNG image.
   Future<File> exportImage({
     required String documentTitle,

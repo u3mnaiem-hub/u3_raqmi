@@ -1,6 +1,6 @@
 class AppConstants {
-  static const String appNameAr = 'رقمي';
-  static const String appNameEn = 'U3 Raqmi';
+  static const String appNameAr = 'u3 ocr degitizer';
+  static const String appNameEn = 'u3 ocr degitizer';
 
   // Image preparation thresholds (Section 3 — crisp Arabic dots, fast upload)
   static const int minLongEdgePx = 1800;
@@ -11,10 +11,10 @@ class AppConstants {
   static const double tileOverlapFraction = 0.125; // 12.5% overlap
   static const int tileTriggerPixelCount = 7500000; // ~7.5 MP
 
-  // OCR pipeline defaults
+  // OCR pipeline defaults (balanced for speed without triggering Gemini RPM 429)
   static const double wordConfidenceThreshold = 0.78;
-  static const int maxOcrConcurrency = 4;
-  static const int maxOcrRetries = 2;
+  static const int maxOcrConcurrency = 2;
+  static const int maxOcrRetries = 4;
   static const Duration ocrRequestTimeout = Duration(seconds: 60);
 
   // Configurable Gemini model ID (never hardcoded in logic; editable in Settings)

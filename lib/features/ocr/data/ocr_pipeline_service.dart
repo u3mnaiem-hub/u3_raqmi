@@ -50,6 +50,7 @@ class OcrPipelineService {
     required String enhancedOutputPath,
     required OcrRequestContext context,
     required bool highAccuracyMode,
+    bool fastMode = false,
     void Function(OcrPipelineProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -136,7 +137,7 @@ class OcrPipelineService {
     }
 
     try {
-      // Pass 1: Transcribe + Layout
+      // Pass 1: Transcribe + Layout (with smart 429 rate-limit cooldown)
       onProgress?.call(
         const OcrPipelineProgress(stageLabel: 'المرحلة 1: استخراج النص والتخطيط…', fraction: 0.30),
       );
@@ -145,17 +146,30 @@ class OcrPipelineService {
           imageBytes: prepared.enhancedBytes,
           context: enrichedCtx,
         ),
+        onWaiting: (seconds, isRateLimit) {
+          onProgress?.call(
+            OcrPipelineProgress(
+              stageLabel: isRateLimit
+                  ? 'انتظار حد طلبات Gemini ($seconds ثانية) ثم الاستكمال تلقائياً…'
+                  : 'إعادة المحاولة بعد $seconds ثوانٍ…',
+              fraction: 0.35,
+            ),
+          );
+        },
       );
       checkCancel();
 
-      // Pass 2: Verify uncertain & dot-sensitive words (if Pass 2 fails, KEEP Pass 1!)
+      // Pass 2: Only run when NOT in Fast Mode and there are truly uncertain words
       var layout = pass1Result.layout;
-      if (layout.uncertainWords.isNotEmpty) {
+      final needsPass2 = !fastMode &&
+          (layout.uncertainWords.length >= 2 ||
+              layout.uncertainWords.any((w) => w.text.trim() == '[?]'));
+      if (needsPass2) {
         try {
           onProgress?.call(
             const OcrPipelineProgress(
               stageLabel: 'المرحلة 2: تدقيق النقاط والكلمات غير المؤكدة…',
-              fraction: 0.60,
+              fraction: 0.65,
             ),
           );
           final pass2Result = await _withRetry(
@@ -174,9 +188,9 @@ class OcrPipelineService {
         }
       }
 
-      // Pass 3: Optional Cloud Vision cross-check
+      // Pass 3: Optional Cloud Vision cross-check (skipped in Fast Mode)
       CloudVisionResult? visionRes;
-      if (highAccuracyMode) {
+      if (highAccuracyMode && !fastMode) {
         try {
           onProgress?.call(
             const OcrPipelineProgress(stageLabel: 'المرحلة 3: مقارنة Cloud Vision…', fraction: 0.80),
@@ -265,15 +279,31 @@ class OcrPipelineService {
     }
   }
 
-  Future<T> _withRetry<T>(Future<T> Function() action) async {
+  Future<T> _withRetry<T>(
+    Future<T> Function() action, {
+    void Function(int waitSeconds, bool isRateLimit)? onWaiting,
+  }) async {
     Object? lastError;
     for (var attempt = 0; attempt < AppConstants.maxOcrRetries; attempt++) {
       try {
         return await action();
       } catch (e) {
         lastError = e;
-        final delayMs = (math.pow(2, attempt) * 500).round();
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
+        if (attempt >= AppConstants.maxOcrRetries - 1) break;
+
+        final errText = e.toString();
+        final isRateLimit = errText.contains('429') ||
+            errText.contains('RESOURCE_EXHAUSTED') ||
+            errText.contains('503');
+
+        // On Gemini 429 rate-limit, wait properly (6s -> 14s -> 24s) so the
+        // per-minute quota resets instead of failing immediately after 1s!
+        final int delaySec = isRateLimit
+            ? (attempt == 0 ? 6 : (attempt == 1 ? 14 : 24))
+            : (math.pow(2, attempt).round() * 2);
+
+        onWaiting?.call(delaySec, isRateLimit);
+        await Future<void>.delayed(Duration(seconds: delaySec));
       }
     }
     throw lastError ?? StateError('OCR operation failed after retries.');

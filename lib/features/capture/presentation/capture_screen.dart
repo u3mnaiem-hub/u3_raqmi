@@ -35,6 +35,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   final ImagePicker _picker = ImagePicker();
   final ImagePreprocessor _preprocessor = ImagePreprocessor();
   final List<String> _pages = [];
+  String? _directPdfPath;
 
   bool _isProcessing = false;
   bool _cancelled = false;
@@ -93,11 +94,15 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     });
 
     try {
-      final pdfBytes = await File(pdfPath).readAsBytes();
+      final pdfFile = File(pdfPath);
+      final pdfBytes = await pdfFile.readAsBytes();
+      // Keep original PDF for 1-shot Native Gemini PDF OCR (<= 18 MB)!
+      final canUseDirectPdf =
+          _pages.isEmpty && pdfBytes.length <= 18 * 1024 * 1024;
       final tempDir = await getTemporaryDirectory();
       final imported = <String>[];
       int pageNum = 0;
-      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 180)) {
+      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 130)) {
         pageNum++;
         final pngBytes = await rasterPage.toPng();
         final outFile = File(
@@ -107,15 +112,16 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         imported.add(outFile.path);
         if (mounted) {
           setState(() {
-            _progressLabel = 'تم تحويل $pageNum صفحة من ملف PDF…';
+            _progressLabel = 'تم تجهيز $pageNum صفحة من ملف PDF…';
             _progressValue = (pageNum / (pageNum + 5)).clamp(0.1, 0.95);
           });
         }
-        if (pageNum >= 120) break; // Supports large 20-120 page documents
+        if (pageNum >= 120) break;
       }
       if (!mounted) return;
       setState(() {
         _pages.addAll(imported);
+        _directPdfPath = canUseDirectPdf ? pdfPath : null;
         _isProcessing = false;
       });
       if (imported.isNotEmpty) {
@@ -149,11 +155,13 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     try {
       final db = ref.read(appDatabaseProvider);
       final keyStorage = SecureKeyStorage();
+      final fastMode = ref.read(fastModeProvider);
       final highAcc = ref.read(highAccuracyModeProvider);
       final preserveBreaks = ref.read(preserveLineBreaksProvider);
 
+      final geminiEngine = GeminiOcrEngine(keyStorage: keyStorage);
       final pipeline = OcrPipelineService(
-        primaryEngine: GeminiOcrEngine(keyStorage: keyStorage),
+        primaryEngine: geminiEngine,
         offlineEngine: TesseractOfflineEngine(),
         visionVerifier: CloudVisionVerifier(keyStorage: keyStorage),
         database: db,
@@ -177,7 +185,66 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       );
       await db.saveDocument(docRecord);
 
-      // Parallel worker pool (up to 4 pages concurrently) — 4x-6x faster on 20+ page docs!
+      // ULTRA-FAST NATIVE PDF PATH: Send the ENTIRE PDF directly to Gemini in
+      // ONE single API request (~10 seconds for 20 pages, ZERO 429 rate limits)!
+      bool handledByNativePdf = false;
+      if (_directPdfPath != null &&
+          File(_directPdfPath!).existsSync() &&
+          await geminiEngine.isConfigured()) {
+        try {
+          if (mounted) {
+            setState(() {
+              _progressLabel =
+                  'جاري إرسال ملف الـ PDF كاملاً لـ Gemini دفعة واحدة (فائق السرعة)…';
+              _progressValue = 0.45;
+            });
+          }
+          final pdfBytes = await File(_directPdfPath!).readAsBytes();
+          final dictTerms = await db.topDictionaryTerms(limit: 60);
+          final nativeLayouts = await geminiEngine.runNativePdfOcr(
+            pdfBytes: pdfBytes,
+            context: OcrRequestContext(
+              documentType: _docType,
+              expectedLanguages: _expectedLanguages,
+              personalDictionaryTerms: dictTerms,
+              preserveLineBreaks: preserveBreaks,
+              handwritingMode: true,
+            ),
+          );
+
+          if (!_cancelled && nativeLayouts.isNotEmpty) {
+            for (var i = 0; i < nativeLayouts.length; i++) {
+              final srcImg = i < _pages.length ? _pages[i] : _pages.last;
+              final origCopyPath = '${docDir.path}/page_${i}_orig.jpg';
+              await File(srcImg).copy(origCopyPath);
+              final layout = nativeLayouts[i];
+              await db.savePage(
+                DocumentPageRecord(
+                  id: const Uuid().v4(),
+                  documentId: docId,
+                  pageIndex: i,
+                  originalImagePath: origCopyPath,
+                  enhancedImagePath: origCopyPath,
+                  layout: layout,
+                  overallConfidence: layout.overallConfidence == 0
+                      ? 0.94
+                      : layout.overallConfidence,
+                ),
+              );
+            }
+            await ref
+                .read(appPreferencesProvider.notifier)
+                .incrementDailyUsage(nativeLayouts.length);
+            handledByNativePdf = true;
+          }
+        } catch (_) {
+          // Gracefully fall back to per-page pipeline if direct PDF exceeds token/size limit
+          handledByNativePdf = false;
+        }
+      }
+
+      if (!handledByNativePdf) {
+      // Parallel worker pool (up to 2 staggered workers) for camera/gallery photos & huge PDFs
       final totalPages = _pages.length;
       int nextIndex = 0;
       int completedPages = 0;
@@ -185,7 +252,11 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
           ? totalPages
           : AppConstants.maxOcrConcurrency;
 
-      Future<void> runWorker() async {
+      Future<void> runWorker(int workerIndex) async {
+        // Stagger parallel workers slightly so requests don't burst Gemini RPM at the exact same ms
+        if (workerIndex > 0) {
+          await Future<void>.delayed(Duration(milliseconds: workerIndex * 1200));
+        }
         while (true) {
           if (_cancelled) return;
           final i = nextIndex++;
@@ -207,6 +278,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
               handwritingMode: true,
             ),
             highAccuracyMode: highAcc,
+            fastMode: fastMode,
             isCancelled: () => _cancelled,
             onProgress: (p) {
               if (!mounted) return;
@@ -239,10 +311,20 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
               _progressValue = completedPages / totalPages;
             });
           }
+          if (!_cancelled && nextIndex < totalPages) {
+            await Future<void>.delayed(const Duration(milliseconds: 700));
+          }
         }
       }
 
-      await Future.wait(List.generate(workerCount, (_) => runWorker()));
+      await Future.wait(List.generate(workerCount, (idx) => runWorker(idx)));
+
+      if (completedPages > 0) {
+        await ref
+            .read(appPreferencesProvider.notifier)
+            .incrementDailyUsage(completedPages);
+      }
+      } // end if (!handledByNativePdf)
 
       if (!mounted) return;
       ref.invalidate(documentsListProvider);

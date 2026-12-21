@@ -3,9 +3,26 @@ import 'dart:convert';
 import '../../documents/domain/models/layout_models.dart';
 import 'ocr_engine.dart';
 
-/// Strict Arabic & English OCR prompts with explicit JSON schema so Gemini
-/// always returns valid PageLayout JSON that parses cleanly without data loss.
+/// Verbatim Appendix A (Pass 1) and Appendix B (Pass 2) OCR instructions
+/// mirrored from prompts/ocr_v1.txt and prompts/verify_v1.txt, combined with
+/// the explicit JSON schema required by [PageLayout.fromJson].
 class OcrPrompts {
+  static const String _appendixA = '''
+You are a meticulous document transcription engine for Arabic and English, including handwriting. Your only job is to transcribe and describe the layout of the page image exactly as it appears.
+Rules:
+1. Transcribe exactly what is written. Do not correct spelling, grammar, dialect or style. Do not translate, summarize, complete, or add anything. Egyptian and other dialect spellings stay as written.
+2. Read Arabic right-to-left and English left-to-right. For mixed lines, record the correct logical order of the text and mark each segment's language.
+3. Keep every line break, indentation, list marker, numbering style, punctuation mark, and digit style (Western or Arabic-Indic) exactly as written. Keep diacritics only if they are actually written.
+4. Pay close attention to dots (nuqat) and similar letter shapes (ب ت ث ن ي، ج ح خ، د ذ، ر ز، س ش، ص ض، ط ظ، ع غ، ف ق) and decide from context and stroke detail, but never replace a clearly written word with a different, more common word.
+5. If a word is crossed out, include it and flag it as struck_through. If a word is unreadable, write [?] and give up to 3 candidate readings in alternatives. Never invent text.
+6. Do not transcribe drawings, logos, stamps, or signatures; report them as figure/stamp/signature blocks with bounding boxes.
+7. Return the page layout: blocks in correct reading order (right-to-left for Arabic pages), with type, bounding box, direction, alignment, indentation, relative font size, bold/underline, list structure, and table structure, following the provided JSON schema exactly. Bounding boxes are [y_min, x_min, y_max, x_max] on a 0-1000 scale relative to the image.
+8. For every word, include a certainty value from 0 to 1 that honestly reflects how sure you are; use lower values for messy handwriting, smudges, or ambiguous letters.
+9. Output only valid JSON matching the schema. No commentary.''';
+
+  static const String _appendixB = '''
+Here is the page image and a first-pass transcription. Re-read the image carefully. For each line, compare your first-pass text with what is actually written. Correct only genuine misreadings (wrong letter, wrong dots, merged or split words, missed words, missed lines, hallucinated words). Do not rewrite for style. Keep all formatting rules from the first pass. For any word still uncertain, keep your best reading in text and list up to 3 alternatives. Return the full corrected JSON in the same schema, plus a list of the changes you made.''';
+
   static const String _jsonSchemaSpec = '''
 REQUIRED JSON FORMAT (return a single JSON object with these exact keys):
 {
@@ -53,26 +70,64 @@ All box_2d values MUST be integers on a 0 to 1000 scale: [y_min, x_min, y_max, x
         : '\nUser personal dictionary hints (use only if visually supported): ${ctx.personalDictionaryTerms.take(60).join('، ')}.';
 
     return '''
-You are an ultra-accurate Arabic and English OCR and document layout reconstruction engine for u3 raqmi (رقمي).
-Document type hint: ${ctx.documentType.name}.
-Expected language(s): $langs.
-Handwriting mode: ${ctx.handwritingMode ? 'ON' : 'OFF'}.
-Preserve original line breaks: ${ctx.preserveLineBreaks ? 'YES' : 'NO'}.$dictSection
+$_appendixA
 
-STRICT FIDELITY RULES:
-1. Transcribe EXACTLY what is written in the image. NEVER correct spelling, grammar, dialect, or style.
-2. NEVER translate, summarize, paraphrase, or complete missing words.
-3. Preserve every original line break, blank line, indentation, numbering style, and punctuation (including Arabic comma ،, semicolon ؛, question mark ؟).
-4. Preserve digits EXACTLY as written (Western 0-9 vs Arabic-Indic ٠-٩).
-5. Preserve tashkeel (diacritics) and tatweel ONLY when clearly written.
-6. Pay extreme attention to Arabic dots (nuqat: ب/ت/ث/ن/ي, ج/ح/خ, د/ذ, ر/ز, س/ش, ص/ض, ط/ظ, ع/غ, ف/ق, ه/ة).
-7. Crossed-out text MUST be kept and flagged as "struck_through" in flags.
-8. Unreadable words: output "[?]" in text, keep box_2d, and put best guesses ONLY in "alternatives".
-9. Figures, drawings, signatures, and stamps: output as their own block type with altText — NEVER transcribe them.
-10. Handwritten margin notes, carets, and arrows: capture as "margin_note" or "annotation".
+Context hints:
+- Document type: ${ctx.documentType.name}
+- Expected language(s): $langs
+- Handwriting mode: ${ctx.handwritingMode ? 'ON' : 'OFF'}
+- Preserve original line breaks: ${ctx.preserveLineBreaks ? 'YES' : 'NO'}$dictSection
 
 $_jsonSchemaSpec
-Return ONLY valid JSON with no markdown or extra commentary.
+''';
+  }
+
+  static String buildMultiPagePdfPrompt(OcrRequestContext ctx) {
+    final langs = ctx.expectedLanguages.join(', ');
+    final dictSection = ctx.personalDictionaryTerms.isEmpty
+        ? ''
+        : '\nUser personal dictionary hints (use only if visually supported): ${ctx.personalDictionaryTerms.take(60).join('، ')}.';
+
+    return '''
+$_appendixA
+
+You are receiving a COMPLETE multi-page PDF document in a single request.
+Transcribe EVERY page in order from page 1 to the last page accurately without skipping any page.
+Identify headings cleanly as type "heading" so the app can color and underline them, and identify tables as type "table".
+
+Context hints:
+- Document type: ${ctx.documentType.name}
+- Expected language(s): $langs
+- Handwriting mode: ${ctx.handwritingMode ? 'ON' : 'OFF'}
+- Preserve original line breaks: ${ctx.preserveLineBreaks ? 'YES' : 'NO'}$dictSection
+
+Return a SINGLE JSON object with a "pages" array (one object per PDF page, in exact page order):
+{
+  "pages": [
+    {
+      "readingDirection": "rtl" | "ltr",
+      "columnsCount": 1,
+      "blocks": [
+        {
+          "id": "blk_1",
+          "type": "heading" | "paragraph" | "list_item" | "table" | "signature" | "stamp" | "figure" | "drawing" | "header" | "footer" | "page_number" | "margin_note" | "annotation",
+          "box_2d": [y_min, x_min, y_max, x_max],
+          "direction": "rtl" | "ltr",
+          "alignment": "right" | "left" | "center" | "justify",
+          "fontSizeClass": "small" | "normal" | "large" | "title",
+          "lines": [
+            {
+              "text": "exact transcribed line text",
+              "box_2d": [y_min, x_min, y_max, x_max],
+              "direction": "rtl" | "ltr"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+Output ONLY valid JSON with no markdown or commentary.
 ''';
   }
 
@@ -99,20 +154,15 @@ Return ONLY valid JSON with no markdown or extra commentary.
     });
 
     return '''
-PASS 2 — VERIFICATION ONLY.
-Re-examine the image carefully against the Pass 1 transcript below.
-Check dot/diacritic-sensitive Arabic words (nuqat, hamza, taa marbuta vs haa) and uncertain regions.
-DO NOT rewrite, polish, or "improve" content. ONLY fix genuine misreadings against the image.
-For any word still uncertain, include up to 3 alternatives in "alternatives" and flag as "uncertain".
+$_appendixB
 
-Pass 1 transcript:
+First-pass transcription:
 $pass1Compact
 
-Uncertain words to re-check:
+Uncertain words to double-check:
 $uncertainSummary
 
 $_jsonSchemaSpec
-Return ONLY valid JSON with no markdown or extra commentary.
 ''';
   }
 }

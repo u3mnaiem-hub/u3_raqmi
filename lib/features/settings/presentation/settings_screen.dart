@@ -3,15 +3,61 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
+import '../../../core/storage/app_preferences.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../export/domain/export_options.dart';
 
-final appLocaleProvider = StateProvider<Locale>((ref) => const Locale('ar'));
-final appThemeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
-final highAccuracyModeProvider = StateProvider<bool>((ref) => false);
-final preserveLineBreaksProvider = StateProvider<bool>((ref) => true);
-final exportFormattingProvider = StateProvider<ExportFormattingOptions>(
-  (ref) => const ExportFormattingOptions(),
+class AppPreferencesNotifier extends StateNotifier<AppPreferencesData> {
+  AppPreferencesNotifier(this._storage) : super(const AppPreferencesData()) {
+    _hydrate();
+  }
+
+  final AppPreferencesStorage _storage;
+
+  Future<void> _hydrate() async {
+    state = await _storage.load();
+  }
+
+  Future<void> update(AppPreferencesData next) async {
+    state = next;
+    await _storage.save(next);
+  }
+
+  Future<void> incrementDailyUsage(int delta) async {
+    final today = AppPreferencesData.todayKey();
+    final current = state.usageDateKey == today ? state.dailyPagesProcessed : 0;
+    await update(
+      state.copyWith(
+        usageDateKey: today,
+        dailyPagesProcessed: current + delta,
+      ),
+    );
+  }
+}
+
+final appPreferencesProvider =
+    StateNotifierProvider<AppPreferencesNotifier, AppPreferencesData>((ref) {
+  return AppPreferencesNotifier(AppPreferencesStorage());
+});
+
+// Derived convenience providers so existing screens stay concise & reactive
+final appLocaleProvider = Provider<Locale>(
+  (ref) => Locale(ref.watch(appPreferencesProvider).languageCode),
+);
+final appThemeModeProvider = Provider<ThemeMode>(
+  (ref) => ref.watch(appPreferencesProvider).themeMode,
+);
+final fastModeProvider = Provider<bool>(
+  (ref) => ref.watch(appPreferencesProvider).fastMode,
+);
+final highAccuracyModeProvider = Provider<bool>(
+  (ref) => ref.watch(appPreferencesProvider).highAccuracyMode,
+);
+final preserveLineBreaksProvider = Provider<bool>(
+  (ref) => ref.watch(appPreferencesProvider).preserveLineBreaks,
+);
+final exportFormattingProvider = Provider<ExportFormattingOptions>(
+  (ref) => ref.watch(appPreferencesProvider).formatting,
 );
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -71,15 +117,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final locale = ref.watch(appLocaleProvider);
-    final isAr = locale.languageCode == 'ar';
-    final themeMode = ref.watch(appThemeModeProvider);
-    final highAcc = ref.watch(highAccuracyModeProvider);
-    final preserveBreaks = ref.watch(preserveLineBreaksProvider);
-    final fmt = ref.watch(exportFormattingProvider);
+    final prefs = ref.watch(appPreferencesProvider);
+    final notifier = ref.read(appPreferencesProvider.notifier);
+    final isAr = prefs.languageCode == 'ar';
+    final fmt = prefs.formatting;
 
     void updateFmt(ExportFormattingOptions next) {
-      ref.read(exportFormattingProvider.notifier).state = next;
+      notifier.update(prefs.copyWith(formatting: next));
     }
 
     return Scaffold(
@@ -87,6 +131,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.analytics_outlined),
+              title: Text(
+                isAr
+                    ? 'استخدام اليوم: ${prefs.effectiveTodayCount} صفحة'
+                    : 'Today\'s usage: ${prefs.effectiveTodayCount} page(s)',
+              ),
+              subtitle: Text(
+                isAr
+                    ? 'جميع الصور تُعالج لحظياً ولا تُحفظ على أي خادم سحابي (خصوصية كاملة + كاش ذكي لمنع التكرار).'
+                    : 'Images are processed transiently and never stored server-side (hash cache prevents duplicate calls).',
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           ListTile(
             title: Text(l10n.language),
             trailing: SegmentedButton<String>(
@@ -94,9 +154,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ButtonSegment(value: 'ar', label: Text('العربية')),
                 ButtonSegment(value: 'en', label: Text('English')),
               ],
-              selected: {locale.languageCode},
+              selected: {prefs.languageCode},
               onSelectionChanged: (s) =>
-                  ref.read(appLocaleProvider.notifier).state = Locale(s.first),
+                  notifier.update(prefs.copyWith(languageCode: s.first)),
             ),
           ),
           ListTile(
@@ -115,17 +175,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
               selected: {
-                themeMode == ThemeMode.dark ? ThemeMode.dark : ThemeMode.light,
+                prefs.themeMode == ThemeMode.dark
+                    ? ThemeMode.dark
+                    : ThemeMode.light,
               },
               onSelectionChanged: (s) =>
-                  ref.read(appThemeModeProvider.notifier).state = s.first,
+                  notifier.update(prefs.copyWith(themeMode: s.first)),
             ),
           ),
           SwitchListTile(
+            title: Text(
+              isAr
+                  ? 'الوضع السريع (مرحلة واحدة — أسرع للملفات الكبيرة)'
+                  : 'Fast mode (single pass — faster for large docs)',
+            ),
+            subtitle: Text(
+              isAr
+                  ? 'يتخطى مرحلة التدقيق الثانية لتوفير 50% من الوقت وحصة Gemini'
+                  : 'Skips Pass 2 verification to save 50% time and API quota',
+            ),
+            value: prefs.fastMode,
+            onChanged: (v) => notifier.update(prefs.copyWith(fastMode: v)),
+          ),
+          SwitchListTile(
             title: Text(l10n.preserveLineBreaks),
-            value: preserveBreaks,
+            value: prefs.preserveLineBreaks,
             onChanged: (v) =>
-                ref.read(preserveLineBreaksProvider.notifier).state = v,
+                notifier.update(prefs.copyWith(preserveLineBreaks: v)),
           ),
 
           const Divider(height: 28),
@@ -165,7 +241,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           ListTile(
-            title: Text(isAr ? 'حجم الورق (الافتراضي A4)' : 'Paper Size (default A4)'),
+            title: Text(
+              isAr ? 'حجم الورق (الافتراضي A4)' : 'Paper Size (default A4)',
+            ),
             trailing: DropdownButton<PaperSizeOption>(
               value: fmt.paperSize,
               onChanged: (v) {
@@ -177,6 +255,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       value: p,
                       child: Text(p.label),
                     ),
+                  )
+                  .toList(),
+            ),
+          ),
+          ListTile(
+            title: Text(
+              isAr ? 'الخط العربي في Word' : 'Arabic Font (DOCX)',
+            ),
+            trailing: DropdownButton<String>(
+              value: ExportFormattingOptions.supportedArabicFonts
+                      .contains(fmt.arabicFontFamily)
+                  ? fmt.arabicFontFamily
+                  : 'Arial',
+              onChanged: (v) {
+                if (v != null) updateFmt(fmt.copyWith(arabicFontFamily: v));
+              },
+              items: ExportFormattingOptions.supportedArabicFonts
+                  .map(
+                    (f) => DropdownMenuItem(value: f, child: Text(f)),
                   )
                   .toList(),
             ),
@@ -267,7 +364,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onChanged: (v) => updateFmt(fmt.copyWith(headerText: v)),
                       decoration: InputDecoration(
                         border: const OutlineInputBorder(),
-                        labelText: isAr ? 'نص رأس الصفحة (Header)' : 'Header text',
+                        labelText:
+                            isAr ? 'نص رأس الصفحة (Header)' : 'Header text',
                       ),
                     ),
                   ],
@@ -310,7 +408,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           ListTile(
             title: Text(
-              isAr ? 'تنسيق الفقرات (ترقيم / نقاط)' : 'Paragraph numbering / bullets',
+              isAr
+                  ? 'تنسيق الفقرات (ترقيم / نقاط)'
+                  : 'Paragraph numbering / bullets',
             ),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -375,9 +475,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SwitchListTile(
                 title: Text(l10n.highAccuracyMode),
                 subtitle: Text(l10n.highAccuracyModeDesc),
-                value: highAcc,
+                value: prefs.highAccuracyMode,
                 onChanged: (v) =>
-                    ref.read(highAccuracyModeProvider.notifier).state = v,
+                    notifier.update(prefs.copyWith(highAccuracyMode: v)),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -401,7 +501,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 controller: _backendUrlCtrl,
                 decoration: InputDecoration(
                   labelText: l10n.backendUrl,
-                  hintText: 'https://us-central1-your-project.cloudfunctions.net',
+                  hintText:
+                      'https://us-central1-your-project.cloudfunctions.net',
                   border: const OutlineInputBorder(),
                 ),
               ),

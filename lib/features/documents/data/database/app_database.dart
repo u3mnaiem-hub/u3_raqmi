@@ -5,7 +5,9 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../../domain/models/document_models.dart';
 import '../../domain/models/layout_models.dart';
 
@@ -159,6 +161,74 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> deleteDocument(String docId) async {
     await (delete(documentsTable)..where((t) => t.id.equals(docId))).go();
+  }
+
+  Future<void> renameDocument(String docId, String newTitle) async {
+    final trimmed = newTitle.trim();
+    if (trimmed.isEmpty) return;
+    await (update(documentsTable)..where((t) => t.id.equals(docId))).write(
+      DocumentsTableCompanion(
+        title: Value(trimmed),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> duplicateDocument(String docId) async {
+    final doc = await (select(documentsTable)
+          ..where((t) => t.id.equals(docId)))
+        .getSingleOrNull();
+    if (doc == null) return;
+    final newDocId = const Uuid().v4();
+    final now = DateTime.now();
+    await into(documentsTable).insert(
+      DocumentsTableCompanion.insert(
+        id: newDocId,
+        title: '${doc.title} (نسخة)',
+        createdAt: now,
+        updatedAt: now,
+        documentType: Value(doc.documentType),
+        expectedLanguagesJson: Value(doc.expectedLanguagesJson),
+      ),
+    );
+    final pages = await getPagesForDocument(docId);
+    for (final page in pages) {
+      await savePage(
+        DocumentPageRecord(
+          id: const Uuid().v4(),
+          documentId: newDocId,
+          pageIndex: page.pageIndex,
+          originalImagePath: page.originalImagePath,
+          enhancedImagePath: page.enhancedImagePath,
+          enhancedImageHash: page.enhancedImageHash,
+          layout: page.layout,
+          overallConfidence: page.overallConfidence,
+        ),
+      );
+    }
+  }
+
+  /// Arabic-aware search across titles AND all extracted page texts (Section 8).
+  Future<List<DocumentRecord>> searchDocumentsArabicAware(String query) async {
+    final allDocs = await listDocumentsWithSummary();
+    if (query.trim().isEmpty) return allDocs;
+
+    final matches = <DocumentRecord>[];
+    for (final doc in allDocs) {
+      if (ArabicNormalizer.containsArabicAware(doc.title, query)) {
+        matches.add(doc);
+        continue;
+      }
+      final pages = await getPagesForDocument(doc.id);
+      final combinedText = pages
+          .expand((p) => p.layout?.blocks ?? const <OcrBlock>[])
+          .map((b) => b.plainText())
+          .join(' ');
+      if (ArabicNormalizer.containsArabicAware(combinedText, query)) {
+        matches.add(doc);
+      }
+    }
+    return matches;
   }
 
   Future<void> recordCorrection(UserCorrectionRecord c) async {

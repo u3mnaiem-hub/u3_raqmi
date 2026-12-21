@@ -18,6 +18,7 @@ import '../../documents/domain/models/layout_models.dart';
 import '../../documents/presentation/document_providers.dart';
 import '../../export/data/export_service.dart';
 import '../../export/data/pdf_export_service.dart';
+import '../../export/data/text_export_service.dart';
 import '../../export/domain/export_options.dart';
 import '../../ocr/data/cloud_vision_engine.dart';
 import '../../ocr/data/gemini_ocr_engine.dart';
@@ -410,27 +411,49 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   style: Theme.of(ctx).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 12),
-                SegmentedButton<ExportFormat>(
-                  segments: [
-                    ButtonSegment(
-                      value: ExportFormat.docx,
-                      icon: const Icon(Icons.description_outlined),
-                      label: const Text('Word'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Word (.docx)'),
+                      selected: selectedFormat == ExportFormat.docx,
+                      onSelected: (_) =>
+                          setSheetState(() => selectedFormat = ExportFormat.docx),
                     ),
-                    ButtonSegment(
-                      value: ExportFormat.pdf,
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                    ChoiceChip(
                       label: const Text('PDF'),
+                      selected: selectedFormat == ExportFormat.pdf,
+                      onSelected: (_) =>
+                          setSheetState(() => selectedFormat = ExportFormat.pdf),
                     ),
-                    ButtonSegment(
-                      value: ExportFormat.image,
-                      icon: const Icon(Icons.image_outlined),
-                      label: Text(isAr ? 'صورة' : 'Image'),
+                    ChoiceChip(
+                      label: Text(isAr ? 'PDF قابل للبحث' : 'Searchable PDF'),
+                      selected: selectedFormat == ExportFormat.searchablePdf,
+                      onSelected: (_) => setSheetState(
+                        () => selectedFormat = ExportFormat.searchablePdf,
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: Text(isAr ? 'صورة PNG' : 'Image PNG'),
+                      selected: selectedFormat == ExportFormat.image,
+                      onSelected: (_) =>
+                          setSheetState(() => selectedFormat = ExportFormat.image),
+                    ),
+                    ChoiceChip(
+                      label: const Text('TXT'),
+                      selected: selectedFormat == ExportFormat.txt,
+                      onSelected: (_) =>
+                          setSheetState(() => selectedFormat = ExportFormat.txt),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Markdown (.md)'),
+                      selected: selectedFormat == ExportFormat.markdown,
+                      onSelected: (_) => setSheetState(
+                        () => selectedFormat = ExportFormat.markdown,
+                      ),
                     ),
                   ],
-                  selected: {selectedFormat},
-                  onSelectionChanged: (s) =>
-                      setSheetState(() => selectedFormat = s.first),
                 ),
                 const SizedBox(height: 10),
                 RadioListTile<ExportLayoutMode>(
@@ -568,23 +591,45 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         mode: mode,
         format: format,
         preserveLineBreaks: preserveBreaks,
+        arabicFontFamily: formatting.arabicFontFamily,
         formatting: formatting,
       );
+
+      final pageImagePaths = pages
+          .map((p) => p.enhancedImagePath ?? p.originalImagePath)
+          .toList();
 
       final File file = switch (format) {
         ExportFormat.docx =>
           await ExportService(keyStorage: SecureKeyStorage()).exportDocx(
-            documentTitle: 'u3_raqmi_doc',
+            documentTitle: 'u3_ocr_doc',
             pages: layouts,
             options: options,
           ),
         ExportFormat.pdf => await PdfExportService().exportPdf(
-            documentTitle: 'u3_raqmi_doc',
+            documentTitle: 'u3_ocr_doc',
             pages: layouts,
             options: options,
           ),
+        ExportFormat.searchablePdf =>
+          await PdfExportService().exportSearchablePdf(
+            documentTitle: 'u3_ocr_doc',
+            pages: layouts,
+            pageImagePaths: pageImagePaths,
+            options: options,
+          ),
         ExportFormat.image => await PdfExportService().exportImage(
-            documentTitle: 'u3_raqmi_doc',
+            documentTitle: 'u3_ocr_doc',
+            pages: layouts,
+            options: options,
+          ),
+        ExportFormat.txt => await TextExportService().exportTxt(
+            documentTitle: 'u3_ocr_doc',
+            pages: layouts,
+            options: options,
+          ),
+        ExportFormat.markdown => await TextExportService().exportMarkdown(
+            documentTitle: 'u3_ocr_doc',
             pages: layouts,
             options: options,
           ),
@@ -594,7 +639,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         final ext = switch (format) {
           ExportFormat.docx => 'docx',
           ExportFormat.pdf => 'pdf',
+          ExportFormat.searchablePdf => 'pdf',
           ExportFormat.image => 'png',
+          ExportFormat.txt => 'txt',
+          ExportFormat.markdown => 'md',
         };
         final bytes = await file.readAsBytes();
         final fileName =

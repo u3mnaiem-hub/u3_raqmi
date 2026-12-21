@@ -367,7 +367,7 @@ export async function generateDocxBuffer(
 
   const footerRuns: TextRun[] = [
     new TextRun({
-      text: "U3M degitizer app",
+      text: "U3M OCR Degitizer App",
       size: 16,
       sizeComplexScript: 16,
       color: "666666",
@@ -437,7 +437,7 @@ export async function generateDocxBuffer(
   const firstPageHeaderOnly = hasHeader && fmt.headerMode === "firstPageOnly";
 
   const doc = new Document({
-    creator: "U3M degitizer app",
+    creator: "U3M OCR Degitizer App",
     title: payload.title,
     sections: [
       {

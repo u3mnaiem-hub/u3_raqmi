@@ -1,6 +1,6 @@
 enum ExportLayoutMode { flow, exactPosition }
 
-enum ExportFormat { docx, pdf, image }
+enum ExportFormat { docx, pdf, searchablePdf, image, txt, markdown }
 
 enum ParagraphListStyle { none, numbered, bullets }
 
@@ -37,6 +37,7 @@ class ExportFormattingOptions {
     this.headerMode = PageHeaderMode.none,
     this.headerText = '',
     this.includeSourceImages = true,
+    this.arabicFontFamily = 'Arial',
     this.styleHeadingsColorUnderline = false,
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
@@ -44,49 +45,32 @@ class ExportFormattingOptions {
     this.includeDateTimeFooter = false,
   });
 
-  /// true = Smart app reflow filling full page width naturally.
-  /// false = Strict original page layout & original line breaks.
+  static const List<String> supportedArabicFonts = [
+    'Arial',
+    'Times New Roman',
+    'Traditional Arabic',
+    'Sakkal Majalla',
+    'Cairo',
+    'Amiri',
+  ];
+
   final bool smartReflowLayout;
-
-  /// Paper size (A4 by default).
   final PaperSizeOption paperSize;
-
-  /// Portrait (default) or Landscape.
   final PageOrientationOption orientation;
-
-  /// Page margins in millimeters (5..40 mm).
   final double marginMm;
-
-  /// Footer height / distance from page bottom in millimeters (5..30 mm).
   final double footerHeightMm;
-
-  /// Header placement: none, first page only, or all pages.
   final PageHeaderMode headerMode;
-
-  /// Text rendered in the header when [headerMode] != none.
   final String headerText;
-
-  /// true = crop & transfer figures/drawings/signatures/stamps from source image.
-  /// false = exclude all images and export text only.
   final bool includeSourceImages;
-
-  /// Write headings in a distinct accent color (#0F4C5C) and underlined.
+  final String arabicFontFamily;
   final bool styleHeadingsColorUnderline;
-
-  /// Automatically number pages if no page_number block is already present.
   final bool autoNumberPages;
-
-  /// Optional numbering or bullets for body paragraphs.
   final ParagraphListStyle paragraphListStyle;
-
-  /// Add a clean border frame around each exported page.
   final bool addPageBorder;
-
-  /// Optional date & time in the footer alongside the mandatory app footer.
   final bool includeDateTimeFooter;
 
   /// Mandatory footer text required on EVERY exported page (cannot be disabled).
-  static const String mandatoryFooterText = 'U3M degitizer app';
+  static const String mandatoryFooterText = 'U3M OCR Degitizer App';
 
   (double, double) get resolvedPageSizeMm {
     final (w, h) = paperSize.portraitMm;
@@ -102,6 +86,7 @@ class ExportFormattingOptions {
     PageHeaderMode? headerMode,
     String? headerText,
     bool? includeSourceImages,
+    String? arabicFontFamily,
     bool? styleHeadingsColorUnderline,
     bool? autoNumberPages,
     ParagraphListStyle? paragraphListStyle,
@@ -117,6 +102,7 @@ class ExportFormattingOptions {
       headerMode: headerMode ?? this.headerMode,
       headerText: headerText ?? this.headerText,
       includeSourceImages: includeSourceImages ?? this.includeSourceImages,
+      arabicFontFamily: arabicFontFamily ?? this.arabicFontFamily,
       styleHeadingsColorUnderline:
           styleHeadingsColorUnderline ?? this.styleHeadingsColorUnderline,
       autoNumberPages: autoNumberPages ?? this.autoNumberPages,
@@ -136,6 +122,7 @@ class ExportFormattingOptions {
         'headerMode': headerMode.name,
         'headerText': headerText,
         'includeSourceImages': includeSourceImages,
+        'arabicFontFamily': arabicFontFamily,
         'styleHeadingsColorUnderline': styleHeadingsColorUnderline,
         'autoNumberPages': autoNumberPages,
         'paragraphListStyle': paragraphListStyle.name,
@@ -143,6 +130,37 @@ class ExportFormattingOptions {
         'includeDateTimeFooter': includeDateTimeFooter,
         'mandatoryFooterText': mandatoryFooterText,
       };
+
+  factory ExportFormattingOptions.fromJson(Map<String, dynamic> json) {
+    return ExportFormattingOptions(
+      smartReflowLayout: json['smartReflowLayout'] != false,
+      paperSize: PaperSizeOption.values.firstWhere(
+        (e) => e.name == json['paperSize'],
+        orElse: () => PaperSizeOption.a4,
+      ),
+      orientation: PageOrientationOption.values.firstWhere(
+        (e) => e.name == json['orientation'],
+        orElse: () => PageOrientationOption.portrait,
+      ),
+      marginMm: (json['marginMm'] as num?)?.toDouble() ?? 16.0,
+      footerHeightMm: (json['footerHeightMm'] as num?)?.toDouble() ?? 10.0,
+      headerMode: PageHeaderMode.values.firstWhere(
+        (e) => e.name == json['headerMode'],
+        orElse: () => PageHeaderMode.none,
+      ),
+      headerText: (json['headerText'] as String?) ?? '',
+      includeSourceImages: json['includeSourceImages'] != false,
+      arabicFontFamily: (json['arabicFontFamily'] as String?) ?? 'Arial',
+      styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] == true,
+      autoNumberPages: json['autoNumberPages'] == true,
+      paragraphListStyle: ParagraphListStyle.values.firstWhere(
+        (e) => e.name == json['paragraphListStyle'],
+        orElse: () => ParagraphListStyle.none,
+      ),
+      addPageBorder: json['addPageBorder'] == true,
+      includeDateTimeFooter: json['includeDateTimeFooter'] == true,
+    );
+  }
 }
 
 class ExportOptions {

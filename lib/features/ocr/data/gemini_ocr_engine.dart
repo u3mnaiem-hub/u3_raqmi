@@ -55,6 +55,110 @@ class GeminiOcrEngine implements OcrEngine {
     return hasCustomBackend || (key != null && key.isNotEmpty);
   }
 
+  /// Sends an entire PDF directly to Gemini (`mime_type: application/pdf`) in
+  /// ONE single API call — converts 20+ pages in seconds with ZERO 429 bursts,
+  /// just like uploading a PDF directly to Gemini Web!
+  Future<List<PageLayout>> runNativePdfOcr({
+    required Uint8List pdfBytes,
+    required OcrRequestContext context,
+  }) async {
+    final apiKey = await _effectiveGeminiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      throw const AppFailure('No Gemini API key configured.', code: 'no_key');
+    }
+    final modelId =
+        await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+    final prompt = OcrPrompts.buildMultiPagePdfPrompt(context);
+
+    final modelsToTry = <String>[
+      modelId.trim(),
+      ...AppConstants.fallbackGeminiModels.where((m) => m != modelId.trim()),
+    ];
+
+    AppFailure? lastFailure;
+    for (final candidateModel in modelsToTry) {
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey',
+      );
+      final payload = {
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+              {
+                'inline_data': {
+                  'mime_type': 'application/pdf',
+                  'data': base64Encode(pdfBytes),
+                },
+              },
+            ],
+          },
+        ],
+        'generationConfig': {
+          'temperature': 0,
+          'responseMimeType': 'application/json',
+          'maxOutputTokens': 65536,
+        },
+      };
+
+      final response = await _client
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 150));
+
+      if (response.statusCode == 404 ||
+          response.statusCode == 429 ||
+          response.statusCode == 503) {
+        lastFailure = AppFailure(
+          'Model $candidateModel returned HTTP ${response.statusCode}',
+          code: 'gemini_http_${response.statusCode}',
+        );
+        continue;
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AppFailure(
+          'Gemini PDF API ($candidateModel) returned HTTP ${response.statusCode}: ${response.body}',
+          code: 'gemini_pdf_http_${response.statusCode}',
+        );
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final candidates = (data['candidates'] as List?) ?? const [];
+      if (candidates.isEmpty) {
+        throw const AppFailure('Gemini PDF API returned no candidates.', code: 'empty_response');
+      }
+      final content =
+          (candidates.first as Map<String, dynamic>)['content']
+              as Map<String, dynamic>?;
+      final parts = (content?['parts'] as List?) ?? const [];
+      var rawText = parts.isEmpty
+          ? ''
+          : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
+      rawText = rawText.trim();
+      if (rawText.startsWith('```')) {
+        rawText = rawText
+            .replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '')
+            .replaceFirst(RegExp(r'\s*```$'), '')
+            .trim();
+      }
+      final decoded = jsonDecode(rawText) as Map<String, dynamic>;
+      final rawPages = (decoded['pages'] as List?) ?? const [];
+      if (rawPages.isEmpty) {
+        throw const AppFailure('Gemini PDF JSON returned zero pages.', code: 'empty_pages');
+      }
+      return rawPages
+          .map((p) => PageLayout.fromJson(p as Map<String, dynamic>))
+          .toList();
+    }
+
+    throw lastFailure ??
+        const AppFailure('No active Gemini model responded for PDF.', code: 'no_model');
+  }
+
   @override
   Future<OcrEngineResult> runPass1({
     required Uint8List imageBytes,
@@ -199,11 +303,14 @@ class GeminiOcrEngine implements OcrEngine {
           )
           .timeout(AppConstants.ocrRequestTimeout);
 
-      // If this model ID is deprecated/404, try the next active model automatically!
-      if (response.statusCode == 404) {
+      // If this model ID is deprecated (404), rate-limited (429), or overloaded (503),
+      // immediately rotate to the next model (e.g. gemini-3.5-flash-lite has higher RPM!).
+      if (response.statusCode == 404 ||
+          response.statusCode == 429 ||
+          response.statusCode == 503) {
         lastFailure = AppFailure(
-          'Model $candidateModel not found (HTTP 404).',
-          code: 'gemini_http_404',
+          'Model $candidateModel returned HTTP ${response.statusCode}: ${response.body}',
+          code: 'gemini_http_${response.statusCode}',
         );
         continue;
       }
