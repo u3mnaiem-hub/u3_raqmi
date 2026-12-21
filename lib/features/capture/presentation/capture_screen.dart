@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -77,61 +78,106 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     }
   }
 
-  /// Imports a PDF and rasterizes its pages to high-DPI PNG images so OCR works
-  /// cleanly on PDF documents without crashing.
+  /// Imports a PDF cleanly on ALL Android versions & OEMs (Samsung/Xiaomi/Android 11-15).
+  /// Uses `FileType.any` + `withData: true` because `FileType.custom(['pdf'])`
+  /// greys out PDF files on many Android file pickers!
   Future<void> _pickPdf() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    final pdfPath = result?.files.single.path;
-    if (pdfPath == null) return;
-
-    setState(() {
-      _isProcessing = true;
-      _progressLabel = 'جاري تحويل صفحات الـ PDF إلى صور…';
-      _progressValue = 0.2;
-    });
-
     try {
-      final pdfFile = File(pdfPath);
-      final pdfBytes = await pdfFile.readAsBytes();
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
+        allowMultiple: false,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      final picked = result.files.single;
+      final Uint8List? rawBytes = picked.bytes ??
+          (picked.path != null && File(picked.path!).existsSync()
+              ? await File(picked.path!).readAsBytes()
+              : null);
+
+      if (rawBytes == null || rawBytes.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر قراءة الملف المختار.')),
+        );
+        return;
+      }
+
+      // Verify PDF by extension OR `%PDF` magic header
+      final isPdfByName = picked.name.toLowerCase().endsWith('.pdf');
+      final isPdfByHeader = rawBytes.length >= 4 &&
+          rawBytes[0] == 0x25 && // %
+          rawBytes[1] == 0x50 && // P
+          rawBytes[2] == 0x44 && // D
+          rawBytes[3] == 0x46;   // F
+
+      if (!isPdfByName && !isPdfByHeader) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('الرجاء اختيار ملف بصيغة PDF.')),
+        );
+        return;
+      }
+
+      setState(() {
+        _isProcessing = true;
+        _progressLabel = 'جاري تجهيز ملف PDF…';
+        _progressValue = 0.25;
+      });
+
+      final tempDir = await getTemporaryDirectory();
+      final savedPdfPath =
+          '${tempDir.path}/imported_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      await File(savedPdfPath).writeAsBytes(rawBytes, flush: true);
+
       // Keep original PDF for 1-shot Native Gemini PDF OCR (<= 18 MB)!
       final canUseDirectPdf =
-          _pages.isEmpty && pdfBytes.length <= 18 * 1024 * 1024;
-      final tempDir = await getTemporaryDirectory();
+          _pages.isEmpty && rawBytes.length <= 18 * 1024 * 1024;
+
       final imported = <String>[];
-      int pageNum = 0;
-      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 160)) {
-        pageNum++;
-        final pngBytes = await rasterPage.toPng();
-        final outFile = File(
-          '${tempDir.path}/pdf_page_${DateTime.now().millisecondsSinceEpoch}_$pageNum.png',
-        );
-        await outFile.writeAsBytes(pngBytes, flush: true);
-        imported.add(outFile.path);
-        if (mounted) {
-          setState(() {
-            _progressLabel = 'تم تجهيز $pageNum صفحة من ملف PDF…';
-            _progressValue = (pageNum / (pageNum + 5)).clamp(0.1, 0.95);
-          });
+      try {
+        int pageNum = 0;
+        await for (final rasterPage in Printing.raster(rawBytes, dpi: 150)) {
+          pageNum++;
+          final pngBytes = await rasterPage.toPng();
+          final outFile = File(
+            '${tempDir.path}/pdf_page_${DateTime.now().millisecondsSinceEpoch}_$pageNum.png',
+          );
+          await outFile.writeAsBytes(pngBytes, flush: true);
+          imported.add(outFile.path);
+          if (mounted) {
+            setState(() {
+              _progressLabel = 'تم تجهيز $pageNum صفحة من ملف PDF…';
+              _progressValue = (pageNum / (pageNum + 5)).clamp(0.1, 0.95);
+            });
+          }
+          if (pageNum >= 120) break;
         }
-        if (pageNum >= 120) break;
+      } catch (_) {
+        // Even if Android PDF rasterizer fails on a tricky PDF, still allow
+        // Gemini Native PDF OCR to convert the PDF directly!
+        if (canUseDirectPdf) {
+          imported.add(savedPdfPath);
+        } else {
+          rethrow;
+        }
       }
+
       if (!mounted) return;
       setState(() {
         _pages.addAll(imported);
-        _directPdfPath = canUseDirectPdf ? pdfPath : null;
+        _directPdfPath = canUseDirectPdf ? savedPdfPath : null;
         _isProcessing = false;
       });
-      if (imported.isNotEmpty) {
+      if (imported.isNotEmpty && !imported.last.toLowerCase().endsWith('.pdf')) {
         await _analyzeLatest(imported.last);
       }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر قراءة ملف PDF: $e')),
+        SnackBar(content: Text('تعذر استيراد ملف PDF: $e')),
       );
     }
   }
@@ -501,14 +547,24 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                           child: ListTile(
                             leading: ClipRRect(
                               borderRadius: BorderRadius.circular(6),
-                              child: File(_pages[index]).existsSync()
+                              child: File(_pages[index]).existsSync() &&
+                                      !_pages[index]
+                                          .toLowerCase()
+                                          .endsWith('.pdf')
                                   ? Image.file(
                                       File(_pages[index]),
                                       width: 44,
                                       height: 56,
                                       fit: BoxFit.cover,
                                     )
-                                  : const Icon(Icons.image_outlined),
+                                  : const SizedBox(
+                                      width: 44,
+                                      height: 56,
+                                      child: Icon(
+                                        Icons.picture_as_pdf_outlined,
+                                        color: Colors.redAccent,
+                                      ),
+                                    ),
                             ),
                             title: Text(
                               isAr ? 'صفحة ${index + 1}' : 'Page ${index + 1}',
