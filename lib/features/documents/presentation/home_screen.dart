@@ -63,8 +63,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         content: Text(
           isAr
-              ? 'مرحباً بك في u3 ocr degitizer!\nللحصول على أعلى دقة في قراءة العربي وخط اليد وتحويل ملفات PDF أونلاين، يُرجى تفعيل مفتاح Gemini API في الإعدادات (مجاني من Google AI Studio).'
-              : 'Welcome to u3 ocr degitizer!\nFor maximum Arabic/English handwriting accuracy and online PDF conversion, please add your free Gemini API key in Settings.',
+              ? 'مرحباً بك في U3 Degitizer!\nللحصول على أعلى دقة في قراءة العربي وخط اليد وتحويل ملفات PDF أونلاين، يُرجى تفعيل مفتاح Gemini API في الإعدادات (مجاني من Google AI Studio).'
+              : 'Welcome to U3 Degitizer!\nFor maximum Arabic/English handwriting accuracy and online PDF conversion, please add your free Gemini API key in Settings.',
         ),
         actions: [
           TextButton(
@@ -199,29 +199,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              // True Glassmorphic Header Bar with compact Language & Dark/Light icons
+              // Top Centered Logo + App Title Glass Header
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
                 child: GlassContainer(
-                  borderRadius: 20,
+                  borderRadius: 22,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
+                    horizontal: 16,
+                    vertical: 12,
                   ),
                   child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         child: Image.asset(
                           'assets/icon/app_icon.png',
-                          width: 34,
-                          height: 34,
+                          width: 44,
+                          height: 44,
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Container(
-                            width: 34,
-                            height: 34,
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(12),
                               gradient: const LinearGradient(
                                 colors: [Color(0xFF0EA5E9), Color(0xFF0F4C5C)],
                               ),
@@ -232,23 +233,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               style: TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w900,
-                                fontSize: 12,
+                                fontSize: 15,
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
+                      const SizedBox(width: 12),
+                      Flexible(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               l10n.appName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w900,
                               ),
                             ),
                             Text(
@@ -263,169 +265,255 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      // Compact Language Toggle Icon (AR / EN)
-                      GlassIconButton(
-                        tooltip: isAr ? 'Switch to English' : 'التبديل للعربية',
-                        onTap: () => prefsNotifier.update(
-                          prefs.copyWith(languageCode: isAr ? 'en' : 'ar'),
-                        ),
-                        child: Text(
-                          isAr ? 'EN' : 'ع',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      // Compact Dark / Light Mode Toggle Icon
-                      GlassIconButton(
-                        tooltip: isDark
-                            ? (isAr ? 'الوضع النهاري' : 'Light mode')
-                            : (isAr ? 'الوضع الليلي' : 'Dark mode'),
-                        onTap: () => prefsNotifier.update(
-                          prefs.copyWith(
-                            themeMode:
-                                isDark ? ThemeMode.light : ThemeMode.dark,
-                          ),
-                        ),
-                        child: Icon(
-                          isDark
-                              ? Icons.light_mode_rounded
-                              : Icons.dark_mode_rounded,
-                          size: 18,
-                          color: isDark
-                              ? const Color(0xFFFBBF24)
-                              : const Color(0xFF0F4C5C),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      // Settings Icon
-                      GlassIconButton(
-                        tooltip: l10n.settings,
-                        onTap: () => context.push('/settings'),
-                        child: const Icon(Icons.settings_outlined, size: 19),
-                      ),
                     ],
                   ),
                 ),
               ),
 
-              // Frosted Glass Search + Sort Row
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GlassContainer(
-                        borderRadius: 16,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onChanged: _runSearch,
-                          decoration: InputDecoration(
-                            border: InputBorder.none,
-                            icon: const Icon(Icons.search, size: 20),
-                            suffixIcon: _query.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear, size: 18),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      _runSearch('');
-                                    },
-                                  )
-                                : null,
-                            hintText: isAr
-                                ? 'بحث ذكي في العناوين والنصوص…'
-                                : 'Smart search in titles & OCR text…',
+              // Body: Vertical Glass Icon Dock fixed on the physical LEFT + Main Content
+              Expanded(
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Vertical Glass Dock on the LEFT side of the screen
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 4, 6, 12),
+                        child: GlassContainer(
+                          borderRadius: 18,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GlassIconButton(
+                                tooltip: l10n.settings,
+                                onTap: () => context.push('/settings'),
+                                child: const Icon(
+                                  Icons.settings_outlined,
+                                  size: 19,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              GlassIconButton(
+                                tooltip: isAr
+                                    ? 'Switch to English'
+                                    : 'التبديل للعربية',
+                                onTap: () => prefsNotifier.update(
+                                  prefs.copyWith(
+                                    languageCode: isAr ? 'en' : 'ar',
+                                  ),
+                                ),
+                                child: Text(
+                                  isAr ? 'EN' : 'ع',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              GlassIconButton(
+                                tooltip: isDark
+                                    ? (isAr ? 'الوضع النهاري' : 'Light mode')
+                                    : (isAr ? 'الوضع الليلي' : 'Dark mode'),
+                                onTap: () => prefsNotifier.update(
+                                  prefs.copyWith(
+                                    themeMode: isDark
+                                        ? ThemeMode.light
+                                        : ThemeMode.dark,
+                                  ),
+                                ),
+                                child: Icon(
+                                  isDark
+                                      ? Icons.light_mode_rounded
+                                      : Icons.dark_mode_rounded,
+                                  size: 18,
+                                  color: isDark
+                                      ? const Color(0xFFFBBF24)
+                                      : const Color(0xFF0F4C5C),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    PopupMenuButton<_LibrarySort>(
-                      onSelected: (v) => setState(() => _sort = v),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: _LibrarySort.newest,
-                          child: Text(isAr ? 'الأحدث أولاً' : 'Newest first'),
-                        ),
-                        PopupMenuItem(
-                          value: _LibrarySort.oldest,
-                          child: Text(isAr ? 'الأقدم أولاً' : 'Oldest first'),
-                        ),
-                        PopupMenuItem(
-                          value: _LibrarySort.title,
-                          child: Text(isAr ? 'حسب الاسم' : 'By title'),
-                        ),
-                      ],
-                      child: GlassContainer(
-                        borderRadius: 14,
-                        padding: const EdgeInsets.all(11),
-                        child: const Icon(Icons.sort, size: 20),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
 
-              // Saved Documents List (Glassmorphic Cards)
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: () async {
-                    ref.invalidate(documentsListProvider);
-                    if (_query.isNotEmpty) await _runSearch(_query);
-                  },
-                  child: docsAsync.when(
-                    data: (allDocs) {
-                      final docs = _applySort(_searchResults ?? allDocs);
-                      if (docs.isEmpty) {
-                        return ListView(
-                          padding: const EdgeInsets.all(24),
-                          children: [
-                            const SizedBox(height: 60),
-                            GlassContainer(
-                              borderRadius: 24,
-                              padding: const EdgeInsets.all(28),
-                              child: Column(
-                                children: [
-                                  Icon(
-                                    Icons.document_scanner_outlined,
-                                    size: 64,
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Text(
-                                    _query.isNotEmpty
-                                        ? (isAr
-                                            ? 'لا توجد نتائج مطابقة للبحث.'
-                                            : 'No matching documents found.')
-                                        : l10n.noDocumentsYet,
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyLarge,
-                                  ),
-                                ],
+                      // Main Library Area (restores RTL for Arabic / LTR for English)
+                      Expanded(
+                        child: Directionality(
+                          textDirection:
+                              isAr ? TextDirection.rtl : TextDirection.ltr,
+                          child: Column(
+                            children: [
+                              // Frosted Glass Search + Sort Row
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(6, 4, 14, 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: GlassContainer(
+                                        borderRadius: 16,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        child: TextField(
+                                          controller: _searchCtrl,
+                                          onChanged: _runSearch,
+                                          decoration: InputDecoration(
+                                            border: InputBorder.none,
+                                            icon: const Icon(
+                                              Icons.search,
+                                              size: 20,
+                                            ),
+                                            suffixIcon: _query.isNotEmpty
+                                                ? IconButton(
+                                                    icon: const Icon(
+                                                      Icons.clear,
+                                                      size: 18,
+                                                    ),
+                                                    onPressed: () {
+                                                      _searchCtrl.clear();
+                                                      _runSearch('');
+                                                    },
+                                                  )
+                                                : null,
+                                            hintText: isAr
+                                                ? 'بحث ذكي في العناوين والنصوص…'
+                                                : 'Smart search in titles & OCR text…',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    PopupMenuButton<_LibrarySort>(
+                                      onSelected: (v) =>
+                                          setState(() => _sort = v),
+                                      itemBuilder: (_) => [
+                                        PopupMenuItem(
+                                          value: _LibrarySort.newest,
+                                          child: Text(
+                                            isAr
+                                                ? 'الأحدث أولاً'
+                                                : 'Newest first',
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: _LibrarySort.oldest,
+                                          child: Text(
+                                            isAr
+                                                ? 'الأقدم أولاً'
+                                                : 'Oldest first',
+                                          ),
+                                        ),
+                                        PopupMenuItem(
+                                          value: _LibrarySort.title,
+                                          child: Text(
+                                            isAr ? 'حسب الاسم' : 'By title',
+                                          ),
+                                        ),
+                                      ],
+                                      child: GlassContainer(
+                                        borderRadius: 14,
+                                        padding: const EdgeInsets.all(11),
+                                        child: const Icon(Icons.sort, size: 20),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
-                        );
-                      }
-                      return ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
-                        itemCount: docs.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) => _DocumentCard(
-                          doc: docs[index],
-                          onRename: () => _renameDoc(docs[index]),
-                          onDuplicate: () => _duplicateDoc(docs[index]),
-                          onDelete: () => _deleteDoc(docs[index]),
+
+                              // Saved Documents List (Glassmorphic Cards)
+                              Expanded(
+                                child: RefreshIndicator(
+                                  onRefresh: () async {
+                                    ref.invalidate(documentsListProvider);
+                                    if (_query.isNotEmpty) {
+                                      await _runSearch(_query);
+                                    }
+                                  },
+                                  child: docsAsync.when(
+                                    data: (allDocs) {
+                                      final docs = _applySort(
+                                        _searchResults ?? allDocs,
+                                      );
+                                      if (docs.isEmpty) {
+                                        return ListView(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            8,
+                                            24,
+                                            14,
+                                            24,
+                                          ),
+                                          children: [
+                                            const SizedBox(height: 36),
+                                            GlassContainer(
+                                              borderRadius: 24,
+                                              padding: const EdgeInsets.all(24),
+                                              child: Column(
+                                                children: [
+                                                  Icon(
+                                                    Icons
+                                                        .document_scanner_outlined,
+                                                    size: 60,
+                                                    color: theme
+                                                        .colorScheme.primary,
+                                                  ),
+                                                  const SizedBox(height: 14),
+                                                  Text(
+                                                    _query.isNotEmpty
+                                                        ? (isAr
+                                                            ? 'لا توجد نتائج مطابقة للبحث.'
+                                                            : 'No matching documents found.')
+                                                        : l10n.noDocumentsYet,
+                                                    textAlign: TextAlign.center,
+                                                    style: theme
+                                                        .textTheme.bodyLarge,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      }
+                                      return ListView.separated(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          6,
+                                          4,
+                                          14,
+                                          96,
+                                        ),
+                                        itemCount: docs.length,
+                                        separatorBuilder: (_, __) =>
+                                            const SizedBox(height: 10),
+                                        itemBuilder: (context, index) =>
+                                            _DocumentCard(
+                                          doc: docs[index],
+                                          onRename: () =>
+                                              _renameDoc(docs[index]),
+                                          onDuplicate: () =>
+                                              _duplicateDoc(docs[index]),
+                                          onDelete: () =>
+                                              _deleteDoc(docs[index]),
+                                        ),
+                                      );
+                                    },
+                                    loading: () => const Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                    error: (e, _) => Center(child: Text('$e')),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      );
-                    },
-                    loading: () =>
-                        const Center(child: CircularProgressIndicator()),
-                    error: (e, _) => Center(child: Text('$e')),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -17,7 +17,7 @@ class U3RaqmiApp extends ConsumerWidget {
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      title: 'u3 ocr degitizer',
+      title: 'U3 Degitizer',
       locale: locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: const [

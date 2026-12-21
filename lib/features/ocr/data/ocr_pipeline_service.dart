@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/errors/failures.dart';
 import '../../../core/utils/box_converter.dart';
 import '../../documents/data/database/app_database.dart';
 import '../../documents/domain/models/layout_models.dart';
@@ -16,18 +17,16 @@ class OcrPipelineProgress {
   const OcrPipelineProgress({
     required this.stageLabel,
     required this.fraction,
-    this.isLowAccuracyOffline = false,
   });
 
   final String stageLabel;
   final double fraction; // 0..1
-  final bool isLowAccuracyOffline;
 }
 
+/// Gemini-only online OCR pipeline (local offline OCR completely removed).
 class OcrPipelineService {
   OcrPipelineService({
     required this.primaryEngine,
-    required this.offlineEngine,
     required this.visionVerifier,
     required this.database,
     ImagePreprocessor? preprocessor,
@@ -38,7 +37,6 @@ class OcrPipelineService {
         _scorer = scorer ?? ConfidenceScorer();
 
   final OcrEngine primaryEngine;
-  final OcrEngine offlineEngine;
   final CloudVisionVerifier visionVerifier;
   final AppDatabase database;
   final ImagePreprocessor _preprocessor;
@@ -60,8 +58,19 @@ class OcrPipelineService {
       }
     }
 
+    if (primaryEngine is GeminiOcrEngine &&
+        !await (primaryEngine as GeminiOcrEngine).isConfigured()) {
+      throw const AppFailure(
+        'مفتاح Gemini API غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
+        code: 'gemini_not_configured',
+      );
+    }
+
     onProgress?.call(
-      const OcrPipelineProgress(stageLabel: 'جاري تجهيز وتحسين الصورة…', fraction: 0.15),
+      const OcrPipelineProgress(
+        stageLabel: 'جاري تجهيز الصورة…',
+        fraction: 0.15,
+      ),
     );
     final prepared = await _preprocessor.prepareForAiOcr(
       originalPath: originalImagePath,
@@ -69,22 +78,17 @@ class OcrPipelineService {
     );
     checkCancel();
 
-    // Check if cloud AI (Gemini/Firebase) is actually configured.
-    // If NOT configured, skip cloud immediately (0ms wait!) and run the bundled
-    // offline Arabic+English engine so the app works out-of-the-box with ZERO keys!
-    final bool useCloudAi = primaryEngine is GeminiOcrEngine
-        ? await (primaryEngine as GeminiOcrEngine).isConfigured()
-        : !primaryEngine.isOfflineFallback;
-
     final langKey = context.expectedLanguages.join('+');
-    final engineKey = useCloudAi
-        ? (highAccuracyMode ? 'gemini+vision:$langKey' : 'gemini:$langKey')
-        : 'offline_tess:$langKey';
+    final engineKey =
+        highAccuracyMode ? 'gemini+vision:$langKey' : 'gemini_rich:$langKey';
 
     final cached = await database.readCachedLayout(prepared.imageHash, engineKey);
     if (cached != null) {
       onProgress?.call(
-        const OcrPipelineProgress(stageLabel: 'تم التحميل من الذاكرة', fraction: 1.0),
+        const OcrPipelineProgress(
+          stageLabel: 'تم التحميل من الذاكرة',
+          fraction: 1.0,
+        ),
       );
       return cached;
     }
@@ -101,45 +105,13 @@ class OcrPipelineService {
       handwritingMode: context.handwritingMode,
     );
 
-    final langLabel = (context.expectedLanguages.contains('ar') &&
-            context.expectedLanguages.contains('en'))
-        ? 'عربي + إنجليزي'
-        : context.expectedLanguages.contains('ar')
-            ? 'عربي فقط'
-            : 'إنجليزي فقط';
-
-    if (!useCloudAi) {
-      onProgress?.call(
-        OcrPipelineProgress(
-          stageLabel: 'جاري استخراج النص محلياً ($langLabel)…',
-          fraction: 0.55,
-          isLowAccuracyOffline: true,
-        ),
-      );
-      final offlineRes = await offlineEngine.runPass1(
-        imageBytes: prepared.enhancedBytes,
-        context: enrichedCtx,
-      );
-      checkCancel();
-      final scored = _scorer.scorePage(
-        offlineRes.layout,
-        regionQualityScore: prepared.regionQualityScore,
-      );
-      await database.writeCachedLayout(
-        imageHash: prepared.imageHash,
-        engine: engineKey,
-        layout: scored,
-      );
-      onProgress?.call(
-        const OcrPipelineProgress(stageLabel: 'تم بنجاح', fraction: 1.0),
-      );
-      return scored;
-    }
-
     try {
-      // Pass 1: Transcribe + Layout (with smart 429 rate-limit cooldown)
+      // Pass 1: Transcribe + Rich Formatting via Gemini
       onProgress?.call(
-        const OcrPipelineProgress(stageLabel: 'المرحلة 1: استخراج النص والتخطيط…', fraction: 0.30),
+        const OcrPipelineProgress(
+          stageLabel: 'جاري تحويل الصفحة في وضع الأونلاين…',
+          fraction: 0.35,
+        ),
       );
       final pass1Result = await _withRetry(
         () => primaryEngine.runPass1(
@@ -152,14 +124,14 @@ class OcrPipelineService {
               stageLabel: isRateLimit
                   ? 'انتظار حد طلبات Gemini ($seconds ثانية) ثم الاستكمال تلقائياً…'
                   : 'إعادة المحاولة بعد $seconds ثوانٍ…',
-              fraction: 0.35,
+              fraction: 0.40,
             ),
           );
         },
       );
       checkCancel();
 
-      // Pass 2: Only run when NOT in Fast Mode and there are truly uncertain words
+      // Pass 2: Only run when NOT in Fast Mode and truly uncertain words exist
       var layout = pass1Result.layout;
       final needsPass2 = !fastMode &&
           (layout.uncertainWords.length >= 2 ||
@@ -168,8 +140,8 @@ class OcrPipelineService {
         try {
           onProgress?.call(
             const OcrPipelineProgress(
-              stageLabel: 'المرحلة 2: تدقيق النقاط والكلمات غير المؤكدة…',
-              fraction: 0.65,
+              stageLabel: 'جاري تدقيق النقاط والكلمات…',
+              fraction: 0.70,
             ),
           );
           final pass2Result = await _withRetry(
@@ -184,16 +156,19 @@ class OcrPipelineService {
           }
           checkCancel();
         } catch (_) {
-          // Keep verified Pass 1 result rather than discarding it.
+          // Keep verified Pass 1 result.
         }
       }
 
-      // Pass 3: Optional Cloud Vision cross-check (skipped in Fast Mode)
+      // Pass 3: Optional Cloud Vision cross-check
       CloudVisionResult? visionRes;
       if (highAccuracyMode && !fastMode) {
         try {
           onProgress?.call(
-            const OcrPipelineProgress(stageLabel: 'المرحلة 3: مقارنة Cloud Vision…', fraction: 0.80),
+            const OcrPipelineProgress(
+              stageLabel: 'جاري المقارنة الإضافية…',
+              fraction: 0.85,
+            ),
           );
           final v = await _withRetry(
             () => visionVerifier.verify(prepared.enhancedBytes),
@@ -201,12 +176,9 @@ class OcrPipelineService {
           visionRes = v;
           layout = visionVerifier.crossCheck(layout, v);
           checkCancel();
-        } catch (_) {
-          // Keep Gemini Pass 1+2 result if Cloud Vision is unavailable.
-        }
+        } catch (_) {}
       }
 
-      // Post-validation (retry once if invalid)
       final validation = _validator.validate(
         layout,
         cloudVisionLineCount: visionRes?.lineCount,
@@ -214,9 +186,6 @@ class OcrPipelineService {
       );
       if (!validation.isValid) {
         try {
-          onProgress?.call(
-            const OcrPipelineProgress(stageLabel: 'إعادة التحقق من التخطيط…', fraction: 0.88),
-          );
           final retryPass1 = await primaryEngine.runPass1(
             imageBytes: prepared.enhancedBytes,
             context: enrichedCtx,
@@ -224,9 +193,7 @@ class OcrPipelineService {
           if (retryPass1.layout.blocks.isNotEmpty) {
             layout = retryPass1.layout;
           }
-        } catch (_) {
-          // Keep existing Gemini layout if retry fails.
-        }
+        } catch (_) {}
       }
 
       final scored = _scorer.scorePage(
@@ -243,14 +210,10 @@ class OcrPipelineService {
       );
       return scored;
     } catch (e) {
-      // NEVER silently fall back to local Tesseract gibberish when Gemini is
-      // configured and the connection drops! Mark this page clearly as failed
-      // so the user can retry ONLY failed pages once connection returns.
       onProgress?.call(
         OcrPipelineProgress(
-          stageLabel: 'فشل الاتصال بـ Gemini في هذه الصفحة: $e',
+          stageLabel: 'تعذر الاتصال بـ Gemini في هذه الصفحة: $e',
           fraction: 1.0,
-          isLowAccuracyOffline: false,
         ),
       );
       return PageLayout(
@@ -266,7 +229,7 @@ class OcrPipelineService {
             lines: [
               OcrLine(
                 text:
-                    '⚠️ تعذر الاتصال بـ Gemini في هذه الصفحة ($e).\nاضغط «إعادة محاولة الصفحات الفاشلة» بعد عودة الاتصال.',
+                    '⚠️ تعذر الاتصال بـ Gemini في هذه الصفحة ($e).\nاضغط «إعادة المحاولة» بعد التأكد من الإنترنت ومفتاح Gemini.',
                 box: const NormalizedBox(left: 0.05, top: 0.05, right: 0.95, bottom: 0.25),
                 direction: 'rtl',
               ),
@@ -296,8 +259,6 @@ class OcrPipelineService {
             errText.contains('RESOURCE_EXHAUSTED') ||
             errText.contains('503');
 
-        // On Gemini 429 rate-limit, wait properly (6s -> 14s -> 24s) so the
-        // per-minute quota resets instead of failing immediately after 1s!
         final int delaySec = isRateLimit
             ? (attempt == 0 ? 6 : (attempt == 1 ? 14 : 24))
             : (math.pow(2, attempt).round() * 2);

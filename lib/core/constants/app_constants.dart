@@ -1,6 +1,6 @@
 class AppConstants {
-  static const String appNameAr = 'u3 ocr degitizer';
-  static const String appNameEn = 'u3 ocr degitizer';
+  static const String appNameAr = 'U3 Degitizer';
+  static const String appNameEn = 'U3 Degitizer';
 
   // Image preparation thresholds (Section 3 — crisp Arabic dots, fast upload)
   static const int minLongEdgePx = 1800;
@@ -17,14 +17,14 @@ class AppConstants {
   static const int maxOcrRetries = 4;
   static const Duration ocrRequestTimeout = Duration(seconds: 60);
 
-  // Configurable Gemini model ID (never hardcoded in logic; editable in Settings)
-  static const String defaultGeminiModel = 'gemini-3.5-flash';
+  // Configurable Gemini model ID (frontier multimodal accuracy + fast speed)
+  static const String defaultGeminiModel = 'gemini-4-hydrogen';
 
-  // Automatic fallback chain if a saved/selected model ID returns HTTP 404
+  // Automatic fallback chain if a model returns HTTP 404/429/503
   static const List<String> fallbackGeminiModels = [
+    'gemini-4-hydrogen',
     'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
-    'gemini-4-hydrogen',
   ];
 
   // Optional build-time Gemini API key injected via GitHub Actions Secret

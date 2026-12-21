@@ -12,7 +12,7 @@ import '../../features/export/domain/export_options.dart';
 class AppPreferencesData {
   const AppPreferencesData({
     this.languageCode = 'ar',
-    this.themeMode = ThemeMode.system,
+    this.themeMode = ThemeMode.light,
     this.fastMode = false,
     this.highAccuracyMode = false,
     this.preserveLineBreaks = true,
@@ -87,7 +87,7 @@ class AppPreferencesData {
       languageCode: (json['languageCode'] as String?) ?? 'ar',
       themeMode: ThemeMode.values.firstWhere(
         (e) => e.name == json['themeMode'],
-        orElse: () => ThemeMode.system,
+        orElse: () => ThemeMode.light,
       ),
       fastMode: json['fastMode'] == true,
       highAccuracyMode: json['highAccuracyMode'] == true,

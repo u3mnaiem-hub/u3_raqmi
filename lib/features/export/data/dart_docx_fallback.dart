@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/utils/bidi_utils.dart';
+import '../../../core/utils/rich_markdown_parser.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 
@@ -157,7 +158,7 @@ class DartDocxFallback {
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final font = _esc(options.arabicFontFamily);
 
-    sb.write('<w:p><w:pPr><w:jc w:val="center"/></w:pPr>');
+    sb.write('<w:p><w:pPr><w:jc w:val="left"/></w:pPr>');
 
     // Mandatory app signature in small font (8pt = 16 half-points)
     sb.write(
@@ -263,11 +264,20 @@ class DartDocxFallback {
 
         final isRtl = block.direction == 'rtl';
         final isHeading = block.type == BlockType.heading;
+        final isCallout = block.type == BlockType.annotation;
+        final isListItem = block.type == BlockType.listItem;
         final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
 
         final lineTexts = (smartReflow || !options.preserveLineBreaks)
             ? [_joinLinesCleanly(block.lines)]
             : block.lines.map((l) => l.text).toList();
+
+        if (isListItem && lineTexts.isNotEmpty) {
+          final marker = block.listInfo?.markerText ?? '•';
+          if (!lineTexts[0].startsWith(marker)) {
+            lineTexts[0] = '**$marker** ${lineTexts[0]}';
+          }
+        }
 
         final String jc;
         if (smartReflow &&
@@ -286,10 +296,18 @@ class DartDocxFallback {
 
         final fontSizeHalfPt = switch (block.fontSizeClass) {
           FontSizeClass.title => 36,
-          FontSizeClass.large => 28,
+          FontSizeClass.large => 30,
           FontSizeClass.small => 20,
-          FontSizeClass.normal => isHeading ? 30 : 24,
+          FontSizeClass.normal => isHeading ? 26 : 24,
         };
+
+        final String? headingColor = !styleHeading
+            ? null
+            : switch (block.fontSizeClass) {
+                FontSizeClass.title => '0F4C5C',
+                FontSizeClass.large => '1D4ED8',
+                _ => '0E7490',
+              };
 
         if (block.type == BlockType.paragraph &&
             lineTexts.isNotEmpty &&
@@ -338,13 +356,23 @@ class DartDocxFallback {
           body.write('<w:p><w:pPr>');
           if (isRtl) body.write('<w:bidi/>');
           body.write('<w:jc w:val="$jc"/>');
-          if (styleHeading) {
+          if (isListItem) {
+            body.write('<w:ind w:start="360"/>');
+          }
+          if (isCallout) {
             body.write(
-              '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="0EA5E9"/></w:pBdr>',
+              '<w:shd w:val="clear" w:color="auto" w:fill="EFF6FF"/>'
+              '<w:pBdr><w:right w:val="single" w:sz="24" w:space="8" w:color="0EA5E9"/></w:pBdr>'
+              '<w:ind w:start="240" w:end="240"/>',
+            );
+          } else if (styleHeading) {
+            final borderSz = block.fontSizeClass == FontSizeClass.title ? 12 : 6;
+            body.write(
+              '<w:pBdr><w:bottom w:val="single" w:sz="$borderSz" w:space="4" w:color="${headingColor ?? '0EA5E9'}"/></w:pBdr>',
             );
           }
           body.write(
-            '<w:spacing w:before="${((isHeading ? 10.0 : block.spaceBeforePt) * 20).round()}" w:after="${((isHeading ? 8.0 : block.spaceAfterPt) * 20).round()}"/>',
+            '<w:spacing w:before="${((isHeading ? 12.0 : block.spaceBeforePt) * 20).round()}" w:after="${((isHeading ? 8.0 : block.spaceAfterPt) * 20).round()}"/>',
           );
           body.write('</w:pPr>');
           body.write(
@@ -356,7 +384,7 @@ class DartDocxFallback {
               isBold: isHeading,
               isStrike: hasStrike,
               isUnderline: styleHeading,
-              hexColor: styleHeading ? '0F4C5C' : null,
+              hexColor: headingColor ?? (isCallout ? '0F4C5C' : null),
             ),
           );
           body.write('</w:p>');
@@ -449,24 +477,32 @@ class DartDocxFallback {
     bool isUnderline = false,
     String? hexColor,
   }) {
-    final runs = BidiUtils.splitByScript(
-      text,
-      defaultDirection: defaultDirection,
-      arabicLocale: options.arabicLocale,
-    );
+    final inlineSpans = RichMarkdownParser.parseInlineSpans(text);
     final font = _esc(options.arabicFontFamily);
     final sb = StringBuffer();
-    for (final r in runs) {
-      sb.write('<w:r><w:rPr>');
-      sb.write('<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>');
-      sb.write('<w:sz w:val="$sizeHalfPt"/><w:szCs w:val="$sizeHalfPt"/>');
-      if (isBold) sb.write('<w:b/><w:bCs/>');
-      if (isUnderline) sb.write('<w:u w:val="single"/>');
-      if (hexColor != null) sb.write('<w:color w:val="$hexColor"/>');
-      if (isStrike) sb.write('<w:strike/>');
-      if (r.isRtl) sb.write('<w:rtl/>');
-      sb.write('<w:lang w:val="en-US" w:bidi="${options.arabicLocale}"/>');
-      sb.write('</w:rPr><w:t xml:space="preserve">${_esc(r.text)}</w:t></w:r>');
+    for (final span in inlineSpans) {
+      final runs = BidiUtils.splitByScript(
+        span.text,
+        defaultDirection: defaultDirection,
+        arabicLocale: options.arabicLocale,
+      );
+      final runBold = isBold || span.isBold;
+      final runStrike = isStrike || span.isStrike;
+      final runColor =
+          hexColor ?? (span.isBold && !isBold ? '0F4C5C' : null);
+
+      for (final r in runs) {
+        sb.write('<w:r><w:rPr>');
+        sb.write('<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>');
+        sb.write('<w:sz w:val="$sizeHalfPt"/><w:szCs w:val="$sizeHalfPt"/>');
+        if (runBold) sb.write('<w:b/><w:bCs/>');
+        if (isUnderline) sb.write('<w:u w:val="single"/>');
+        if (runColor != null) sb.write('<w:color w:val="$runColor"/>');
+        if (runStrike) sb.write('<w:strike/>');
+        if (r.isRtl) sb.write('<w:rtl/>');
+        sb.write('<w:lang w:val="en-US" w:bidi="${options.arabicLocale}"/>');
+        sb.write('</w:rPr><w:t xml:space="preserve">${_esc(r.text)}</w:t></w:r>');
+      }
     }
     return sb.toString();
   }

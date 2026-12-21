@@ -46,12 +46,8 @@ class PreparedImageResult {
   final List<ImageTile> tiles;
 }
 
-/// Image preparation pipeline designed for Arabic & English OCR accuracy.
-///
-/// Key rule:
-/// - For AI models (Gemini): NEVER hard-binarize; send enhanced color/grayscale.
-/// - For built-in offline Tesseract: apply illumination flattening + Otsu
-///   adaptive thresholding so shadowed photos read cleanly without losing ink.
+/// Image preparation pipeline designed for Gemini Arabic & English OCR accuracy.
+/// NEVER hard-binarizes images; sends clean enhanced color images preserving Arabic dots.
 class ImagePreprocessor {
   /// Runs real sharpness, glare, and shadow quality analysis on a captured image.
   Future<FrameQualityMetrics> analyzeImageQuality(String imagePath) async {
@@ -140,13 +136,6 @@ class ImagePreprocessor {
         paddingFraction: paddingFraction,
       ),
     );
-  }
-
-  /// Strictly for offline Tesseract engine ONLY:
-  /// Upscale small text, flatten uneven shadows, and apply Otsu's automatic
-  /// threshold so Arabic letters stay sharp and connected.
-  Future<Uint8List> prepareForTesseractFallback(Uint8List colorBytes) async {
-    return compute(_prepareForTesseractIsolate, colorBytes);
   }
 }
 
@@ -378,101 +367,4 @@ Uint8List _cropIsolate(_CropRequest req) {
     height: math.max(1, y1 - y0),
   );
   return Uint8List.fromList(img.encodePng(cropped));
-}
-
-/// Shadow-flattening + Otsu adaptive binarization for offline Tesseract Arabic OCR.
-/// Turns shadowed phone camera photos into crisp black text on pure white paper.
-Uint8List _prepareForTesseractIsolate(Uint8List bytes) {
-  var decoded = img.decodeImage(bytes);
-  if (decoded == null) return bytes;
-
-  decoded = img.bakeOrientation(decoded);
-
-  // Target ~2000px long edge (sweet spot for Tesseract Arabic LSTM character height)
-  final longEdge = math.max(decoded.width, decoded.height);
-  if (longEdge > 2200) {
-    final s = 2200 / longEdge;
-    decoded = img.copyResize(
-      decoded,
-      width: (decoded.width * s).round(),
-      height: (decoded.height * s).round(),
-      interpolation: img.Interpolation.cubic,
-    );
-  } else if (longEdge < 1400) {
-    final s = 1800 / longEdge;
-    decoded = img.copyResize(
-      decoded,
-      width: (decoded.width * s).round(),
-      height: (decoded.height * s).round(),
-      interpolation: img.Interpolation.cubic,
-    );
-  }
-
-  final gray = img.grayscale(decoded);
-  final w = gray.width;
-  final h = gray.height;
-
-  // Estimate illumination surface by downscaling heavily and upscaling smoothly
-  final bgSmall = img.copyResize(
-    gray,
-    width: math.max(8, w ~/ 28),
-    height: math.max(8, h ~/ 28),
-    interpolation: img.Interpolation.average,
-  );
-  final bg = img.copyResize(
-    bgSmall,
-    width: w,
-    height: h,
-    interpolation: img.Interpolation.linear,
-  );
-
-  // Flatten illumination (divide foreground by local background) & build histogram
-  final flat = Uint8List(w * h);
-  final hist = List<int>.filled(256, 0);
-  for (int y = 0; y < h; y++) {
-    for (int x = 0; x < w; x++) {
-      final fgVal = gray.getPixel(x, y).r.toDouble();
-      final bgVal = math.max(20.0, bg.getPixel(x, y).r.toDouble());
-      final norm = ((fgVal / bgVal) * 245.0).round().clamp(0, 255);
-      flat[y * w + x] = norm;
-      hist[norm]++;
-    }
-  }
-
-  // Otsu automatic threshold on the illumination-flattened image
-  final total = w * h;
-  double sumAll = 0;
-  for (int i = 0; i < 256; i++) {
-    sumAll += i * hist[i];
-  }
-  double sumB = 0;
-  int wB = 0;
-  double maxVar = -1;
-  int threshold = 180;
-  for (int t = 0; t < 256; t++) {
-    wB += hist[t];
-    if (wB == 0) continue;
-    final wF = total - wB;
-    if (wF == 0) break;
-    sumB += t * hist[t];
-    final mB = sumB / wB;
-    final mF = (sumAll - sumB) / wF;
-    final between = wB.toDouble() * wF.toDouble() * (mB - mF) * (mB - mF);
-    if (between > maxVar) {
-      maxVar = between;
-      threshold = t;
-    }
-  }
-
-  // Slight bias to keep thin Arabic dots (nuqat) crisp without noise speckles
-  final cut = (threshold - 8).clamp(80, 225);
-  final out = img.Image(width: w, height: h);
-  for (int y = 0; y < h; y++) {
-    for (int x = 0; x < w; x++) {
-      final v = flat[y * w + x] < cut ? 0 : 255;
-      out.setPixelRgb(x, y, v, v, v);
-    }
-  }
-
-  return Uint8List.fromList(img.encodePng(out));
 }

@@ -367,7 +367,7 @@ export async function generateDocxBuffer(
 
   const footerRuns: TextRun[] = [
     new TextRun({
-      text: "U3M OCR Degitizer App",
+      text: "U3 Degitizer",
       size: 16,
       sizeComplexScript: 16,
       color: "666666",
@@ -428,7 +428,7 @@ export async function generateDocxBuffer(
   const mandatoryFooterObj = new Footer({
     children: [
       new Paragraph({
-        alignment: AlignmentType.CENTER,
+        alignment: AlignmentType.LEFT,
         children: footerRuns,
       }),
     ],
@@ -437,7 +437,7 @@ export async function generateDocxBuffer(
   const firstPageHeaderOnly = hasHeader && fmt.headerMode === "firstPageOnly";
 
   const doc = new Document({
-    creator: "U3M OCR Degitizer App",
+    creator: "U3 Degitizer",
     title: payload.title,
     sections: [
       {

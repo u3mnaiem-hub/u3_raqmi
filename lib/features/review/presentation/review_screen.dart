@@ -12,6 +12,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
 import '../../../core/utils/bidi_utils.dart';
 import '../../../core/utils/box_converter.dart';
+import '../../../core/utils/rich_markdown_parser.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../documents/domain/models/document_models.dart';
@@ -24,7 +25,6 @@ import '../../export/domain/export_options.dart';
 import '../../ocr/data/cloud_vision_engine.dart';
 import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
-import '../../ocr/data/tesseract_offline_engine.dart';
 import '../../ocr/domain/ocr_engine.dart';
 import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
@@ -137,7 +137,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       final preserveBreaks = ref.read(preserveLineBreaksProvider);
       final pipeline = OcrPipelineService(
         primaryEngine: GeminiOcrEngine(keyStorage: keyStorage),
-        offlineEngine: TesseractOfflineEngine(),
         visionVerifier: CloudVisionVerifier(keyStorage: keyStorage),
         database: db,
       );
@@ -1053,6 +1052,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   if (fmt.smartReflowLayout) {
                     text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
                   }
+                  if (block.type == BlockType.listItem && text.isNotEmpty) {
+                    final marker = block.listInfo?.markerText ?? '•';
+                    if (!text.startsWith(marker)) {
+                      text = '**$marker** $text';
+                    }
+                  }
                   if (block.type == BlockType.paragraph && text.isNotEmpty) {
                     if (fmt.paragraphListStyle == ParagraphListStyle.numbered) {
                       paraCounter++;
@@ -1064,52 +1069,101 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   }
 
                   final isHeading = block.type == BlockType.heading;
+                  final isCallout = block.type == BlockType.annotation;
                   final styleHeading =
                       isHeading && fmt.styleHeadingsColorUnderline;
+                  final hColor = switch (block.fontSizeClass) {
+                    FontSizeClass.title =>
+                      isDark ? const Color(0xFF38BDF8) : const Color(0xFF0F4C5C),
+                    FontSizeClass.large =>
+                      isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
+                    _ =>
+                      isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0E7490),
+                  };
 
-                  if (isHeading) {
-                    return Directionality(
-                      textDirection: dir,
-                      child: Container(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        decoration: styleHeading
-                            ? BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
-                                    color: headingColor.withOpacity(0.55),
-                                    width: 1.5,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        child: SelectableText(
-                          text,
-                          style:
-                              Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    color: styleHeading ? headingColor : null,
-                                    decoration: styleHeading
-                                        ? TextDecoration.underline
-                                        : TextDecoration.none,
-                                    decorationColor: headingColor,
-                                  ),
+                  final inlineSpans = RichMarkdownParser.parseInlineSpans(text);
+                  final baseStyle = isHeading
+                      ? Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontSize: switch (block.fontSizeClass) {
+                              FontSizeClass.title => 20,
+                              FontSizeClass.large => 17,
+                              _ => 15,
+                            },
+                            fontWeight: FontWeight.w800,
+                            color: styleHeading ? hColor : null,
+                            decoration: styleHeading
+                                ? TextDecoration.underline
+                                : TextDecoration.none,
+                            decorationColor: hColor,
+                          )
+                      : Theme.of(ctx).textTheme.bodyLarge?.copyWith(height: 1.65);
+
+                  final richTextWidget = Directionality(
+                    textDirection: dir,
+                    child: SelectableText.rich(
+                      TextSpan(
+                        style: baseStyle,
+                        children: inlineSpans.map((sp) {
+                          return TextSpan(
+                            text: sp.text,
+                            style: TextStyle(
+                              fontWeight: (isHeading || sp.isBold)
+                                  ? FontWeight.w800
+                                  : null,
+                              color: (!isHeading && sp.isBold) ? headingColor : null,
+                              decoration: sp.isStrike
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      textAlign: isHeading &&
+                              block.fontSizeClass == FontSizeClass.title
+                          ? TextAlign.center
+                          : ((fmt.smartReflowLayout &&
+                                  block.type == BlockType.paragraph &&
+                                  text.length > 45)
+                              ? TextAlign.justify
+                              : TextAlign.start),
+                    ),
+                  );
+
+                  if (isCallout) {
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: headingColor.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border(
+                          right: BorderSide(color: headingColor, width: 3.5),
                         ),
                       ),
+                      child: richTextWidget,
                     );
                   }
 
-                  return Directionality(
-                    textDirection: dir,
-                    child: SelectableText(
-                      text,
-                      textAlign: (fmt.smartReflowLayout && text.length > 45)
-                          ? TextAlign.justify
-                          : TextAlign.start,
-                      style: Theme.of(ctx).textTheme.bodyLarge?.copyWith(
-                            height: 1.6,
-                          ),
-                    ),
-                  );
+                  if (isHeading) {
+                    return Container(
+                      padding: const EdgeInsets.only(top: 6, bottom: 6),
+                      decoration: styleHeading
+                          ? BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: hColor.withOpacity(0.55),
+                                  width: block.fontSizeClass ==
+                                          FontSizeClass.title
+                                      ? 2.0
+                                      : 1.2,
+                                ),
+                              ),
+                            )
+                          : null,
+                      child: richTextWidget,
+                    );
+                  }
+
+                  return richTextWidget;
                 },
               ),
       ),

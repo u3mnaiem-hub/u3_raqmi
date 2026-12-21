@@ -1,7 +1,7 @@
 name: u3_raqmi
-description: "u3 raqmi رقمى — Offline-ready Arabic & English document OCR with layout preservation and DOCX/PDF/Image export."
+description: "U3 Degitizer — High-accuracy Gemini-powered Arabic & English document OCR with rich formatting and Word/PDF/Image export."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,7 +24,7 @@ dependencies:
   path_provider: ^2.1.4
   path: ^1.9.0
 
-  # Secure storage for optional BYO API keys & user preferences
+  # Secure storage for Gemini API key
   flutter_secure_storage: ^9.2.2
 
   # UI & Fonts
@@ -42,14 +42,11 @@ dependencies:
   crypto: ^3.0.3
   uuid: ^4.4.2
 
-  # Export & Sharing (DOCX offline, Arabic PDF, PNG image)
+  # Export & Sharing (DOCX, Arabic PDF, Searchable PDF, PNG, TXT, MD)
   pdf: ^3.11.1
   printing: ^5.13.1
   archive: ^3.6.1
   share_plus: ^10.0.0
-
-  # Built-in 100% free offline Arabic + English OCR (NO ML Kit, NO API key needed)
-  flutter_tesseract_ocr: ^0.4.26
 
 dev_dependencies:
   flutter_test:
@@ -63,7 +60,5 @@ flutter:
   generate: true
 
   assets:
-    - assets/tessdata_config.json
-    - assets/tessdata/
     - assets/fonts/
     - assets/icon/

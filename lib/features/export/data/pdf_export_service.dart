@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../../core/utils/bidi_utils.dart';
+import '../../../core/utils/rich_markdown_parser.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 
@@ -101,7 +102,7 @@ class PdfExportService {
       }
       return pw.Container(
         height: footerHeightPt,
-        alignment: pw.Alignment.center,
+        alignment: pw.Alignment.centerLeft,
         padding: const pw.EdgeInsets.only(top: 4),
         decoration: const pw.BoxDecoration(
           border: pw.Border(
@@ -269,12 +270,76 @@ class PdfExportService {
                 );
               }
 
+              if (block.type == BlockType.table && block.tableData != null) {
+                final t = block.tableData!;
+                final grid = List.generate(
+                  t.rows,
+                  (_) => List.filled(t.columns, ''),
+                );
+                for (final c in t.cells) {
+                  if (c.row < t.rows && c.col < t.columns) {
+                    grid[c.row][c.col] = c.text;
+                  }
+                }
+                return pw.Padding(
+                  padding: const pw.EdgeInsets.symmetric(vertical: 8),
+                  child: pw.Directionality(
+                    textDirection: t.columnDirection == 'ltr'
+                        ? pw.TextDirection.ltr
+                        : pw.TextDirection.rtl,
+                    child: pw.Table(
+                      border: pw.TableBorder.all(
+                        color: PdfColors.grey400,
+                        width: 0.6,
+                      ),
+                      children: [
+                        for (var r = 0; r < grid.length; r++)
+                          pw.TableRow(
+                            decoration: pw.BoxDecoration(
+                              color: r == 0
+                                  ? const PdfColor.fromInt(0xFFE6F2F5)
+                                  : (r.isOdd
+                                      ? PdfColors.white
+                                      : const PdfColor.fromInt(0xFFF8FAFC)),
+                            ),
+                            children: [
+                              for (final cell in grid[r])
+                                pw.Padding(
+                                  padding: const pw.EdgeInsets.all(6),
+                                  child: pw.Text(
+                                    cell,
+                                    style: pw.TextStyle(
+                                      font: r == 0
+                                          ? (boldFont ?? regularFont)
+                                          : regularFont,
+                                      fontSize: 10,
+                                      fontWeight: r == 0
+                                          ? pw.FontWeight.bold
+                                          : pw.FontWeight.normal,
+                                      color: r == 0 ? _headingAccent : null,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
               var text = block.plainText(
                 preserveLineBreaks:
                     smartReflow ? false : options.preserveLineBreaks,
               );
               if (smartReflow) {
                 text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+              }
+              if (block.type == BlockType.listItem && text.isNotEmpty) {
+                final marker = block.listInfo?.markerText ?? '•';
+                if (!text.startsWith(marker)) {
+                  text = '**$marker** $text';
+                }
               }
               if (block.type == BlockType.paragraph && text.trim().isNotEmpty) {
                 if (fmt.paragraphListStyle == ParagraphListStyle.numbered) {
@@ -286,34 +351,102 @@ class PdfExportService {
                 }
               }
               final isHeading = block.type == BlockType.heading;
+              final isCallout = block.type == BlockType.annotation;
               final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
-              return pw.Padding(
-                padding: pw.EdgeInsets.only(bottom: block.spaceAfterPt + 4),
-                child: pw.Directionality(
-                  textDirection: block.direction == 'rtl'
-                      ? pw.TextDirection.rtl
-                      : pw.TextDirection.ltr,
-                  child: pw.Text(
-                    text,
-                    textAlign: (smartReflow &&
-                            block.type == BlockType.paragraph &&
-                            text.length > 45)
-                        ? pw.TextAlign.justify
-                        : null,
-                    style: pw.TextStyle(
-                      font:
-                          isHeading ? (boldFont ?? regularFont) : regularFont,
-                      fontSize: isHeading ? 15 : 11,
-                      fontWeight: isHeading
-                          ? pw.FontWeight.bold
-                          : pw.FontWeight.normal,
-                      color: styleHeading ? _headingAccent : null,
-                      decoration: styleHeading
-                          ? pw.TextDecoration.underline
-                          : pw.TextDecoration.none,
-                    ),
+              final headingColor = switch (block.fontSizeClass) {
+                FontSizeClass.title => const PdfColor.fromInt(0xFF0F4C5C),
+                FontSizeClass.large => const PdfColor.fromInt(0xFF1D4ED8),
+                _ => const PdfColor.fromInt(0xFF0E7490),
+              };
+              final fontSize = switch (block.fontSizeClass) {
+                FontSizeClass.title => 17.0,
+                FontSizeClass.large => 14.5,
+                FontSizeClass.small => 9.5,
+                FontSizeClass.normal => isHeading ? 13.0 : 11.0,
+              };
+
+              final spans = RichMarkdownParser.parseInlineSpans(text);
+              final richWidget = pw.Directionality(
+                textDirection: block.direction == 'rtl'
+                    ? pw.TextDirection.rtl
+                    : pw.TextDirection.ltr,
+                child: pw.RichText(
+                  textAlign: (smartReflow &&
+                          block.type == BlockType.paragraph &&
+                          text.length > 45)
+                      ? pw.TextAlign.justify
+                      : (isHeading &&
+                              block.fontSizeClass == FontSizeClass.title
+                          ? pw.TextAlign.center
+                          : pw.TextAlign.start),
+                  text: pw.TextSpan(
+                    children: spans.map((sp) {
+                      final spanBold = isHeading || sp.isBold;
+                      return pw.TextSpan(
+                        text: sp.text,
+                        style: pw.TextStyle(
+                          font: spanBold
+                              ? (boldFont ?? regularFont)
+                              : regularFont,
+                          fontSize: fontSize,
+                          fontWeight: spanBold
+                              ? pw.FontWeight.bold
+                              : pw.FontWeight.normal,
+                          color: styleHeading
+                              ? headingColor
+                              : (sp.isBold && !isHeading
+                                  ? _headingAccent
+                                  : null),
+                          decoration: styleHeading
+                              ? pw.TextDecoration.underline
+                              : (sp.isStrike
+                                  ? pw.TextDecoration.lineThrough
+                                  : pw.TextDecoration.none),
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ),
+              );
+
+              if (isCallout) {
+                return pw.Container(
+                  margin: const pw.EdgeInsets.symmetric(vertical: 6),
+                  padding: const pw.EdgeInsets.all(8),
+                  decoration: const pw.BoxDecoration(
+                    color: PdfColor.fromInt(0xFFEFF6FF),
+                    border: pw.Border(
+                      right: pw.BorderSide(
+                        color: PdfColor.fromInt(0xFF0EA5E9),
+                        width: 3,
+                      ),
+                    ),
+                  ),
+                  child: richWidget,
+                );
+              }
+
+              return pw.Padding(
+                padding: pw.EdgeInsets.only(
+                  top: isHeading ? 8 : 0,
+                  bottom: block.spaceAfterPt + 4,
+                ),
+                child: styleHeading
+                    ? pw.Container(
+                        padding: const pw.EdgeInsets.only(bottom: 3),
+                        decoration: pw.BoxDecoration(
+                          border: pw.Border(
+                            bottom: pw.BorderSide(
+                              color: headingColor,
+                              width: block.fontSizeClass == FontSizeClass.title
+                                  ? 1.4
+                                  : 0.8,
+                            ),
+                          ),
+                        ),
+                        child: richWidget,
+                      )
+                    : richWidget,
               );
             }).toList(),
           ),
@@ -419,7 +552,8 @@ class PdfExportService {
                 left: 12,
                 right: 12,
                 bottom: 6,
-                child: pw.Center(
+                child: pw.Align(
+                  alignment: pw.Alignment.centerLeft,
                   child: pw.Text(
                     ExportFormattingOptions.mandatoryFooterText,
                     style: pw.TextStyle(

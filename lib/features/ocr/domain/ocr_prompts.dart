@@ -63,6 +63,49 @@ For "table" blocks also include:
 All box_2d values MUST be integers on a 0 to 1000 scale: [y_min, x_min, y_max, x_max].
 ''';
 
+  /// Gemini Rich Markdown Prompt (single page) — matches Gemini App's exact
+  /// transcription accuracy & visual hierarchy without wasting tokens on JSON boxes!
+  static String buildRichMarkdownPrompt(OcrRequestContext ctx) {
+    final langs = ctx.expectedLanguages.join(', ');
+    final dictSection = ctx.personalDictionaryTerms.isEmpty
+        ? ''
+        : '\nUser personal dictionary hints (use only if visually supported): ${ctx.personalDictionaryTerms.take(60).join('، ')}.';
+
+    return '''
+You are an expert Arabic and English document transcription and formatting engine (including messy handwriting, Ruq'ah, Naskh, and printed text).
+Your #1 goal is MAXIMUM TRANSCRIPTION ACCURACY + CLEAN VISUAL FORMATTING just like the flagship Gemini document converter.
+
+STRICT ACCURACY RULES:
+1. Transcribe EVERY word accurately as written. NEVER invent text, summarize, translate, or skip lines. Keep Egyptian and regional dialect spellings as written.
+2. Pay extreme attention to Arabic dots (nuqat: ب/ت/ث/ن/ي، ج/ح/خ، د/ذ، ر/ز، س/ش، ص/ض، ط/ظ، ع/غ، ف/ق، ه/ة) and numbers (preserve Western 0-9 vs Arabic-Indic ٠-٩ as written).
+3. Crossed-out words: wrap in ~~word~~. Truly unreadable words: write [?].
+4. Do NOT describe drawings/stamps/signatures as body text.
+
+CLEAN RICH MARKDOWN FORMATTING RULES:
+- Use `# Main Title` for the primary document title.
+- Use `## Section Heading` for major section headings / numbered titles.
+- Use `### Sub-heading` for smaller sub-headings.
+- Use `**bold text**` for bold words, key labels (e.g. **أولاً:**, **المادة (1):**), or emphasized terms inside paragraphs.
+- Use Markdown tables (`| col1 | col2 |` with `| --- | --- |`) for ANY tabular data.
+- Use `- item` for bulleted lists and `1. item` for numbered lists.
+- Use `> note` for important callouts, boxed notices, or margin notes.
+- Expected language(s): $langs | Document type: ${ctx.documentType.name}.$dictSection
+
+Output ONLY the clean formatted Markdown directly with no preamble or commentary.
+''';
+  }
+
+  /// Gemini Rich Markdown Prompt for an ENTIRE multi-page PDF in ONE request!
+  static String buildRichMarkdownPdfPrompt(OcrRequestContext ctx) {
+    return '''
+${buildRichMarkdownPrompt(ctx)}
+
+MULTI-PAGE PDF RULE:
+- Transcribe ALL pages in exact order from page 1 to the last page without omitting anything.
+- Insert the exact marker `[[PAGE_BREAK]]` on its own line between consecutive PDF pages.
+''';
+  }
+
   static String buildPass1Prompt(OcrRequestContext ctx) {
     final langs = ctx.expectedLanguages.join(', ');
     final dictSection = ctx.personalDictionaryTerms.isEmpty

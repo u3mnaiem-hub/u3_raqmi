@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/widgets/glass_widgets.dart';
-import '../../export/domain/export_options.dart';
 
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
@@ -62,7 +61,7 @@ class AboutScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    'u3 ocr degitizer',
+                    'U3 Degitizer',
                     style: theme.textTheme.headlineSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -152,16 +151,6 @@ class AboutScreen extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            GlassContainer(
-              borderRadius: 18,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Text(
-                '${isAr ? 'التذييل الإجباري للمستندات:' : 'Document footer signature:'} ${ExportFormattingOptions.mandatoryFooterText}',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall,
               ),
             ),
           ],

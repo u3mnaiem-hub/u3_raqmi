@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/failures.dart';
 import '../../../core/security/secure_key_storage.dart';
+import '../../../core/utils/rich_markdown_parser.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../domain/ocr_engine.dart';
 import '../domain/ocr_prompts.dart';
@@ -56,8 +57,8 @@ class GeminiOcrEngine implements OcrEngine {
   }
 
   /// Sends an entire PDF directly to Gemini (`mime_type: application/pdf`) in
-  /// ONE single API call — converts 20+ pages in seconds with ZERO 429 bursts,
-  /// just like uploading a PDF directly to Gemini Web!
+  /// ONE single API call using Rich Structured Markdown — matches Gemini App's
+  /// exact accuracy & rich colored formatting with ZERO JSON truncation crashes!
   Future<List<PageLayout>> runNativePdfOcr({
     required Uint8List pdfBytes,
     required OcrRequestContext context,
@@ -68,8 +69,81 @@ class GeminiOcrEngine implements OcrEngine {
     }
     final modelId =
         await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
-    final prompt = OcrPrompts.buildMultiPagePdfPrompt(context);
+    final prompt = OcrPrompts.buildRichMarkdownPdfPrompt(context);
 
+    final rawMarkdown = await _callGeminiText(
+      apiKey: apiKey,
+      modelId: modelId,
+      mimeType: 'application/pdf',
+      dataBytes: pdfBytes,
+      prompt: prompt,
+      timeout: const Duration(seconds: 150),
+    );
+
+    final pages = RichMarkdownParser.parseMultiPage(
+      rawMarkdown,
+      engineUsed: 'gemini-rich-pdf',
+    );
+    if (pages.isEmpty) {
+      throw const AppFailure('Gemini PDF returned empty content.', code: 'empty_pages');
+    }
+    return pages;
+  }
+
+  @override
+  Future<OcrEngineResult> runPass1({
+    required Uint8List imageBytes,
+    required OcrRequestContext context,
+  }) async {
+    final storedUrl = await keyStorage.readBackendUrl();
+    final baseUrl = (storedUrl == null || storedUrl.trim().isEmpty)
+        ? AppConstants.defaultBackendBaseUrl
+        : storedUrl.trim();
+    final hasCustomBackend = _isRealBackendUrl(baseUrl);
+    final byoKey = await _effectiveGeminiKey();
+
+    // Direct mode (NO Firebase): use Rich Structured Markdown so 100% of Gemini's
+    // intelligence goes into Arabic/English accuracy & visual hierarchy (H1/H2/H3,
+    // inline bold, tables, callouts, lists) — matching the Gemini App experience!
+    if (!hasCustomBackend && byoKey != null && byoKey.isNotEmpty) {
+      final modelId =
+          await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+      final mdText = await _callGeminiText(
+        apiKey: byoKey,
+        modelId: modelId,
+        mimeType: 'image/jpeg',
+        dataBytes: imageBytes,
+        prompt: OcrPrompts.buildRichMarkdownPrompt(context),
+        timeout: AppConstants.ocrRequestTimeout,
+      );
+      final layout = RichMarkdownParser.parseSinglePage(
+        mdText,
+        engineUsed: 'gemini-rich-md',
+      );
+      if (layout.blocks.isEmpty) {
+        throw const AppFailure('Gemini returned empty markdown.', code: 'empty_blocks');
+      }
+      return OcrEngineResult(layout: layout, engineName: 'gemini-rich-md');
+    }
+
+    final prompt = OcrPrompts.buildPass1Prompt(context);
+    final layout = await _invokeProxy(
+      endpoint: '/ocrPass1',
+      imageBytes: imageBytes,
+      prompt: prompt,
+      context: context,
+    );
+    return OcrEngineResult(layout: layout, engineName: 'gemini-pass1');
+  }
+
+  Future<String> _callGeminiText({
+    required String apiKey,
+    required String modelId,
+    required String mimeType,
+    required Uint8List dataBytes,
+    required String prompt,
+    required Duration timeout,
+  }) async {
     final modelsToTry = <String>[
       modelId.trim(),
       ...AppConstants.fallbackGeminiModels.where((m) => m != modelId.trim()),
@@ -87,16 +161,15 @@ class GeminiOcrEngine implements OcrEngine {
               {'text': prompt},
               {
                 'inline_data': {
-                  'mime_type': 'application/pdf',
-                  'data': base64Encode(pdfBytes),
+                  'mime_type': mimeType,
+                  'data': base64Encode(dataBytes),
                 },
               },
             ],
           },
         ],
         'generationConfig': {
-          'temperature': 0,
-          'responseMimeType': 'application/json',
+          'temperature': 0.1,
           'maxOutputTokens': 65536,
         },
       };
@@ -107,13 +180,13 @@ class GeminiOcrEngine implements OcrEngine {
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 150));
+          .timeout(timeout);
 
       if (response.statusCode == 404 ||
           response.statusCode == 429 ||
           response.statusCode == 503) {
         lastFailure = AppFailure(
-          'Model $candidateModel returned HTTP ${response.statusCode}',
+          'Model $candidateModel returned HTTP ${response.statusCode}: ${response.body}',
           code: 'gemini_http_${response.statusCode}',
         );
         continue;
@@ -121,57 +194,37 @@ class GeminiOcrEngine implements OcrEngine {
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw AppFailure(
-          'Gemini PDF API ($candidateModel) returned HTTP ${response.statusCode}: ${response.body}',
-          code: 'gemini_pdf_http_${response.statusCode}',
+          'Gemini API ($candidateModel) returned HTTP ${response.statusCode}: ${response.body}',
+          code: 'gemini_http_${response.statusCode}',
         );
       }
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final candidates = (data['candidates'] as List?) ?? const [];
       if (candidates.isEmpty) {
-        throw const AppFailure('Gemini PDF API returned no candidates.', code: 'empty_response');
+        throw const AppFailure(
+          'Gemini API returned no candidates.',
+          code: 'empty_response',
+        );
       }
-      final content =
-          (candidates.first as Map<String, dynamic>)['content']
-              as Map<String, dynamic>?;
+      final content = (candidates.first as Map<String, dynamic>)['content']
+          as Map<String, dynamic>?;
       final parts = (content?['parts'] as List?) ?? const [];
-      var rawText = parts.isEmpty
-          ? ''
-          : ((parts.first as Map<String, dynamic>)['text'] as String? ?? '');
-      rawText = rawText.trim();
-      if (rawText.startsWith('```')) {
-        rawText = rawText
-            .replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '')
-            .replaceFirst(RegExp(r'\s*```$'), '')
-            .trim();
+      final rawText = parts
+          .map((p) => (p as Map<String, dynamic>)['text'] as String? ?? '')
+          .join('\n')
+          .trim();
+      if (rawText.isEmpty) {
+        throw const AppFailure(
+          'Gemini API returned empty text.',
+          code: 'empty_text',
+        );
       }
-      final decoded = jsonDecode(rawText) as Map<String, dynamic>;
-      final rawPages = (decoded['pages'] as List?) ?? const [];
-      if (rawPages.isEmpty) {
-        throw const AppFailure('Gemini PDF JSON returned zero pages.', code: 'empty_pages');
-      }
-      return rawPages
-          .map((p) => PageLayout.fromJson(p as Map<String, dynamic>))
-          .toList();
+      return rawText;
     }
 
     throw lastFailure ??
-        const AppFailure('No active Gemini model responded for PDF.', code: 'no_model');
-  }
-
-  @override
-  Future<OcrEngineResult> runPass1({
-    required Uint8List imageBytes,
-    required OcrRequestContext context,
-  }) async {
-    final prompt = OcrPrompts.buildPass1Prompt(context);
-    final layout = await _invokeProxy(
-      endpoint: '/ocrPass1',
-      imageBytes: imageBytes,
-      prompt: prompt,
-      context: context,
-    );
-    return OcrEngineResult(layout: layout, engineName: 'gemini-pass1');
+        const AppFailure('No active Gemini model responded.', code: 'no_model');
   }
 
   @override

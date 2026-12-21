@@ -84,7 +84,8 @@ void main() {
       expect(docXml, contains('<w:titlePg/>'));
       expect(docXml, contains('w:footerReference w:type="first"'));
       expect(docXml, contains('w:footerReference w:type="default"'));
-      expect(footerXml, contains('U3M OCR Degitizer App'));
+      expect(footerXml, contains('U3 Degitizer'));
+      expect(footerXml, contains('<w:jc w:val="left"/>'));
       expect(footerXml, contains('PAGE'));
       expect(headerXml, contains('ترويسة الصفحة الأولى'));
     });

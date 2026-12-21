@@ -19,7 +19,6 @@ import '../../documents/presentation/document_providers.dart';
 import '../../ocr/data/cloud_vision_engine.dart';
 import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
-import '../../ocr/data/tesseract_offline_engine.dart';
 import '../../ocr/domain/ocr_engine.dart';
 import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
@@ -103,7 +102,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       final tempDir = await getTemporaryDirectory();
       final imported = <String>[];
       int pageNum = 0;
-      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 130)) {
+      await for (final rasterPage in Printing.raster(pdfBytes, dpi: 160)) {
         pageNum++;
         final pngBytes = await rasterPage.toPng();
         final outFile = File(
@@ -146,6 +145,43 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   Future<void> _startOcr() async {
     if (_pages.isEmpty || _isProcessing) return;
 
+    final keyStorage = SecureKeyStorage();
+    final geminiEngine = GeminiOcrEngine(keyStorage: keyStorage);
+
+    // Always require Gemini (no offline local engine!)
+    if (!await geminiEngine.isConfigured()) {
+      if (!mounted) return;
+      final isAr = Localizations.localeOf(context).languageCode == 'ar';
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.key_outlined, size: 32, color: Color(0xFF0EA5E9)),
+          title: Text(
+            isAr ? 'مطلوب تفعيل مفتاح Gemini' : 'Gemini API Key Required',
+          ),
+          content: Text(
+            isAr
+                ? 'يعمل التطبيق بمحرك Gemini أونلاين فقط لضمان أعلى دقة وتنسيق. يرجى إضافة مفتاح Gemini API في الإعدادات أولاً.'
+                : 'This app runs exclusively on Gemini online OCR for maximum accuracy. Please add your Gemini API key in Settings first.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isAr ? 'إلغاء' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(isAr ? 'فتح الإعدادات' : 'Open Settings'),
+            ),
+          ],
+        ),
+      );
+      if (goSettings == true && mounted) {
+        context.push('/settings');
+      }
+      return;
+    }
+
     setState(() {
       _isProcessing = true;
       _cancelled = false;
@@ -155,15 +191,12 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
 
     try {
       final db = ref.read(appDatabaseProvider);
-      final keyStorage = SecureKeyStorage();
       final fastMode = ref.read(fastModeProvider);
       final highAcc = ref.read(highAccuracyModeProvider);
       final preserveBreaks = ref.read(preserveLineBreaksProvider);
 
-      final geminiEngine = GeminiOcrEngine(keyStorage: keyStorage);
       final pipeline = OcrPipelineService(
         primaryEngine: geminiEngine,
-        offlineEngine: TesseractOfflineEngine(),
         visionVerifier: CloudVisionVerifier(keyStorage: keyStorage),
         database: db,
       );
@@ -355,8 +388,8 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         : quality.issues.first;
     final bannerText = quality == null
         ? (isAr
-            ? 'صوّر المستند أو اختر صورة من المعرض — يعمل بدون إنترنت وبدون مفاتيح'
-            : 'Capture or pick a page — works offline with zero API keys')
+            ? 'صوّر المستند أو استورد PDF — التحويل أونلاين بمحرك Gemini'
+            : 'Capture or import PDF — powered by Gemini Online OCR')
         : switch (issue) {
             QualityIssue.none => l10n.qualityGood,
             QualityIssue.blur => l10n.qualityBlur,

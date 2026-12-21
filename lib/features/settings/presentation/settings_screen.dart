@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
@@ -79,6 +80,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _headerTextCtrl = TextEditingController();
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
+  bool _testingKey = false;
+  String? _keyStatusMsg;
+  bool _keyStatusOk = false;
 
   @override
   void initState() {
@@ -102,9 +106,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await _storage.writeBackendUrl(_backendUrlCtrl.text);
     await _storage.writeGeminiModel(_modelCtrl.text);
     if (mounted) {
+      setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم الحفظ بأمان')),
+        SnackBar(
+          content: Text(
+            _geminiKeyCtrl.text.trim().isNotEmpty
+                ? 'تم حفظ مفتاح Gemini بنجاح — وضع الأونلاين مفعّل الآن ✓'
+                : 'تم حفظ الإعدادات',
+          ),
+        ),
       );
+    }
+  }
+
+  Future<void> _testGeminiKey() async {
+    final key = _geminiKeyCtrl.text.trim();
+    if (key.isEmpty) {
+      setState(() {
+        _keyStatusOk = false;
+        _keyStatusMsg = 'الرجاء لصق مفتاح Gemini API أولاً.';
+      });
+      return;
+    }
+    await _storage.writeGeminiApiKey(key);
+    await _storage.writeGeminiModel(_modelCtrl.text);
+    setState(() {
+      _testingKey = true;
+      _keyStatusMsg = 'جاري اختبار الاتصال بـ Gemini…';
+    });
+    try {
+      final resp = await http
+          .get(
+            Uri.parse(
+              'https://generativelanguage.googleapis.com/v1beta/models?key=$key',
+            ),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        setState(() {
+          _keyStatusOk = true;
+          _keyStatusMsg = '✅ المفتاح صحيح ويعمل — وضع الأونلاين جاهز الآن!';
+        });
+      } else {
+        setState(() {
+          _keyStatusOk = false;
+          _keyStatusMsg =
+              '❌ المفتاح مرفوض من Google (HTTP ${resp.statusCode}). تأكد من نسخه كاملاً بدون مسافات.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _keyStatusOk = false;
+        _keyStatusMsg = '❌ تعذر الاتصال بالإنترنت: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _testingKey = false);
     }
   }
 
@@ -460,35 +518,94 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) =>
                         updateFmt(fmt.copyWith(includeDateTimeFooter: v)),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.lock_outline, size: 20),
-                    title: Text(
-                      isAr ? 'تذييل الصفحة الإجباري' : 'Mandatory page footer',
-                    ),
-                    subtitle: const Text(
-                      ExportFormattingOptions.mandatoryFooterText,
-                    ),
-                    trailing: Chip(
-                      label: Text(isAr ? 'إجباري' : 'Always ON'),
-                    ),
-                  ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
 
-            // AI Cloud Settings (Gemini / Firebase)
+            // AI Cloud Settings (Gemini / Firebase) — expanded by default when key is missing
             GlassContainer(
               borderRadius: 20,
               child: ExpansionTile(
-                leading: const Icon(Icons.key_outlined),
+                initiallyExpanded: _geminiKeyCtrl.text.trim().isEmpty,
+                leading: Icon(
+                  _geminiKeyCtrl.text.trim().isNotEmpty
+                      ? Icons.cloud_done_outlined
+                      : Icons.key_outlined,
+                  color: _geminiKeyCtrl.text.trim().isNotEmpty
+                      ? Colors.green
+                      : Colors.orange,
+                ),
                 title: Text(
                   isAr
                       ? 'مفتاح وإعدادات الذكاء الاصطناعي (Gemini)'
                       : 'AI Engine Settings (Gemini)',
                 ),
+                subtitle: Text(
+                  _geminiKeyCtrl.text.trim().isNotEmpty
+                      ? (isAr
+                          ? '🟢 محرك Gemini مفعّل وجاهز'
+                          : '🟢 Gemini OCR engine ACTIVE')
+                      : (isAr
+                          ? '🟠 مطلوب إدخال مفتاح Gemini API لتشغيل التحويل'
+                          : '🟠 Gemini API key required to run OCR'),
+                ),
                 childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                 children: [
+                  TextField(
+                    controller: _geminiKeyCtrl,
+                    obscureText: true,
+                    onChanged: (val) {
+                      // Auto-save immediately so key is never lost if user taps Back!
+                      _storage.writeGeminiApiKey(val);
+                      setState(() {});
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.geminiApiKey,
+                      hintText: 'AIzaSy...',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  if (_keyStatusMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _keyStatusMsg!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _keyStatusOk ? Colors.green : Colors.redAccent,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _saveKeys,
+                          icon: const Icon(Icons.save_outlined, size: 18),
+                          label: Text(l10n.save),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _testingKey ? null : _testGeminiKey,
+                          icon: _testingKey
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.wifi_tethering, size: 18),
+                          label: Text(isAr ? 'اختبار المفتاح' : 'Test Key'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   SwitchListTile(
                     title: Text(l10n.highAccuracyMode),
                     subtitle: Text(l10n.highAccuracyModeDesc),
@@ -498,16 +615,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextField(
-                    controller: _geminiKeyCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: l10n.geminiApiKey,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
                     controller: _modelCtrl,
+                    onChanged: (val) => _storage.writeGeminiModel(val),
                     decoration: InputDecoration(
                       labelText: l10n.primaryModel,
                       border: const OutlineInputBorder(),
@@ -516,6 +625,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _backendUrlCtrl,
+                    onChanged: (val) => _storage.writeBackendUrl(val),
                     decoration: InputDecoration(
                       labelText: l10n.backendUrl,
                       hintText:
@@ -527,17 +637,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   TextField(
                     controller: _visionKeyCtrl,
                     obscureText: true,
+                    onChanged: (val) => _storage.writeVisionApiKey(val),
                     decoration: InputDecoration(
                       labelText: l10n.visionApiKey,
                       border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _saveKeys,
-                      child: Text(l10n.save),
                     ),
                   ),
                 ],

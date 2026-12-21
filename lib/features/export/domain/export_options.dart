@@ -70,7 +70,7 @@ class ExportFormattingOptions {
   final bool includeDateTimeFooter;
 
   /// Mandatory footer text required on EVERY exported page (cannot be disabled).
-  static const String mandatoryFooterText = 'U3M OCR Degitizer App';
+  static const String mandatoryFooterText = 'U3 Degitizer';
 
   (double, double) get resolvedPageSizeMm {
     final (w, h) = paperSize.portraitMm;

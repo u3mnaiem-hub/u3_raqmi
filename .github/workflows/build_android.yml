@@ -1,4 +1,4 @@
-name: Build U3 Raqmi Android APK (Cloud CI)
+name: Build U3 Degitizer Android APK (Cloud CI)
 
 on:
   push:
@@ -32,26 +32,22 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Cache bundled OCR models & Arabic PDF fonts
+      - name: Cache Arabic PDF fonts (Amiri)
         id: cache-assets
         uses: actions/cache@v4
         with:
           path: |
-            assets/tessdata/ara.traineddata
-            assets/tessdata/eng.traineddata
             assets/fonts/Amiri-Regular.ttf
             assets/fonts/Amiri-Bold.ttf
-          key: raqmi-assets-v1-ara-best-eng-fast-amiri
+          key: u3-degitizer-fonts-v1-amiri
 
-      - name: Download offline Arabic/English OCR models & Arabic PDF fonts
+      - name: Download Arabic PDF fonts (Amiri)
         if: steps.cache-assets.outputs.cache-hit != 'true'
         run: |
-          mkdir -p assets/tessdata assets/fonts
-          curl -fSL "https://github.com/tesseract-ocr/tessdata_best/raw/main/ara.traineddata" -o assets/tessdata/ara.traineddata
-          curl -fSL "https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata" -o assets/tessdata/eng.traineddata
+          mkdir -p assets/fonts
           curl -fSL "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" -o assets/fonts/Amiri-Regular.ttf
           curl -fSL "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Bold.ttf" -o assets/fonts/Amiri-Bold.ttf
-          ls -lh assets/tessdata assets/fonts
+          ls -lh assets/fonts
 
       - name: Install dependencies
         run: flutter pub get
@@ -74,7 +70,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: u3-raqmi-release-apk
+          name: u3-degitizer-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
 
