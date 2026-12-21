@@ -66,3 +66,4 @@ flutter:
     - assets/tessdata_config.json
     - assets/tessdata/
     - assets/fonts/
+    - assets/icon/

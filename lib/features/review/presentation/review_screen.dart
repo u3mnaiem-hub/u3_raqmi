@@ -12,6 +12,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
 import '../../../core/utils/bidi_utils.dart';
 import '../../../core/utils/box_converter.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
@@ -48,6 +49,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   bool _exporting = false;
   bool _retryingFailed = false;
   bool _hasUnsavedText = false;
+  bool _showStyledPreview = true;
 
   late final TextEditingController _editorController;
   final List<String> _undoStack = [];
@@ -712,8 +714,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final textDir =
         layout.readingDirection == 'ltr' ? TextDirection.ltr : TextDirection.rtl;
 
-    return Scaffold(
+    return GlassScaffoldBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         title: Text(
           pages.length > 1
               ? '${l10n.appName} (${_pageIndex + 1}/${pages.length})'
@@ -827,25 +833,63 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             ),
           ),
           const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                SegmentedButton<bool>(
+                  segments: [
+                    ButtonSegment(
+                      value: true,
+                      icon: const Icon(Icons.auto_awesome, size: 16),
+                      label: Text(isAr ? 'معاينة منسّقة' : 'Styled View'),
+                    ),
+                    ButtonSegment(
+                      value: false,
+                      icon: const Icon(Icons.edit_note, size: 16),
+                      label: Text(isAr ? 'تعديل النص' : 'Edit Text'),
+                    ),
+                  ],
+                  selected: {_showStyledPreview},
+                  onSelectionChanged: (s) async {
+                    if (s.first && _hasUnsavedText) {
+                      await _saveEditedText(showToast: false);
+                    }
+                    setState(() => _showStyledPreview = s.first);
+                  },
+                ),
+              ],
+            ),
+          ),
           Expanded(
             flex: 5,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: TextField(
-                controller: _editorController,
-                onChanged: _onEditorChanged,
-                textDirection: textDir,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                decoration: InputDecoration(
-                  border: const OutlineInputBorder(),
-                  hintText: isAr
-                      ? 'النص المستخرج قابل للتعديل المباشر هنا…'
-                      : 'Extracted editable text appears here…',
-                ),
-              ),
-            ),
+            child: _showStyledPreview
+                ? _buildStyledPreview(
+                    context,
+                    layout,
+                    ref.watch(exportFormattingProvider),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: GlassContainer(
+                      borderRadius: 16,
+                      padding: const EdgeInsets.all(8),
+                      child: TextField(
+                        controller: _editorController,
+                        onChanged: _onEditorChanged,
+                        textDirection: textDir,
+                        maxLines: null,
+                        expands: true,
+                        textAlignVertical: TextAlignVertical.top,
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: isAr
+                              ? 'النص المستخرج قابل للتعديل المباشر هنا…'
+                              : 'Extracted editable text appears here…',
+                        ),
+                      ),
+                    ),
+                  ),
           ),
           SafeArea(
             child: Padding(
@@ -913,6 +957,161 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             ),
           ),
         ],
+      ),
+    ),
+    );
+  }
+
+  Widget _buildStyledPreview(
+    BuildContext context,
+    PageLayout layout,
+    ExportFormattingOptions fmt,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final headingColor =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0F4C5C);
+    int paraCounter = 0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: GlassContainer(
+        borderRadius: 18,
+        padding: const EdgeInsets.all(14),
+        child: layout.blocks.isEmpty
+            ? const Center(child: Text('لم يتم العثور على نص في هذه الصفحة.'))
+            : ListView.separated(
+                itemCount: layout.blocks.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (ctx, idx) {
+                  final block = layout.blocks[idx];
+                  final dir = block.direction == 'ltr'
+                      ? TextDirection.ltr
+                      : TextDirection.rtl;
+
+                  if (block.type == BlockType.table &&
+                      block.tableData != null) {
+                    final t = block.tableData!;
+                    final grid = List.generate(
+                      t.rows,
+                      (_) => List.filled(t.columns, ''),
+                    );
+                    for (final c in t.cells) {
+                      if (c.row < t.rows && c.col < t.columns) {
+                        grid[c.row][c.col] = c.text;
+                      }
+                    }
+                    return Directionality(
+                      textDirection: t.columnDirection == 'ltr'
+                          ? TextDirection.ltr
+                          : TextDirection.rtl,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Table(
+                          border: TableBorder.all(
+                            color: headingColor.withOpacity(0.35),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          defaultColumnWidth: const IntrinsicColumnWidth(),
+                          children: [
+                            for (var r = 0; r < grid.length; r++)
+                              TableRow(
+                                decoration: BoxDecoration(
+                                  color: r == 0
+                                      ? headingColor.withOpacity(0.18)
+                                      : (r.isOdd
+                                          ? Colors.transparent
+                                          : headingColor.withOpacity(0.05)),
+                                ),
+                                children: [
+                                  for (final cell in grid[r])
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      child: SelectableText(
+                                        cell,
+                                        style: TextStyle(
+                                          fontWeight: r == 0
+                                              ? FontWeight.w700
+                                              : FontWeight.normal,
+                                          color: r == 0 ? headingColor : null,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  var text = block.plainText(
+                    preserveLineBreaks: !fmt.smartReflowLayout,
+                  );
+                  if (fmt.smartReflowLayout) {
+                    text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+                  }
+                  if (block.type == BlockType.paragraph && text.isNotEmpty) {
+                    if (fmt.paragraphListStyle == ParagraphListStyle.numbered) {
+                      paraCounter++;
+                      text = '$paraCounter. $text';
+                    } else if (fmt.paragraphListStyle ==
+                        ParagraphListStyle.bullets) {
+                      text = '• $text';
+                    }
+                  }
+
+                  final isHeading = block.type == BlockType.heading;
+                  final styleHeading =
+                      isHeading && fmt.styleHeadingsColorUnderline;
+
+                  if (isHeading) {
+                    return Directionality(
+                      textDirection: dir,
+                      child: Container(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        decoration: styleHeading
+                            ? BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: headingColor.withOpacity(0.55),
+                                    width: 1.5,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        child: SelectableText(
+                          text,
+                          style:
+                              Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: styleHeading ? headingColor : null,
+                                    decoration: styleHeading
+                                        ? TextDecoration.underline
+                                        : TextDecoration.none,
+                                    decorationColor: headingColor,
+                                  ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  return Directionality(
+                    textDirection: dir,
+                    child: SelectableText(
+                      text,
+                      textAlign: (fmt.smartReflowLayout && text.length > 45)
+                          ? TextAlign.justify
+                          : TextAlign.start,
+                      style: Theme.of(ctx).textTheme.bodyLarge?.copyWith(
+                            height: 1.6,
+                          ),
+                    ),
+                  );
+                },
+              ),
       ),
     );
   }

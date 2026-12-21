@@ -338,8 +338,13 @@ class DartDocxFallback {
           body.write('<w:p><w:pPr>');
           if (isRtl) body.write('<w:bidi/>');
           body.write('<w:jc w:val="$jc"/>');
+          if (styleHeading) {
+            body.write(
+              '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="0EA5E9"/></w:pBdr>',
+            );
+          }
           body.write(
-            '<w:spacing w:before="${(block.spaceBeforePt * 20).round()}" w:after="${(block.spaceAfterPt * 20).round()}"/>',
+            '<w:spacing w:before="${((isHeading ? 10.0 : block.spaceBeforePt) * 20).round()}" w:after="${((isHeading ? 8.0 : block.spaceAfterPt) * 20).round()}"/>',
           );
           body.write('</w:pPr>');
           body.write(
@@ -492,10 +497,17 @@ class DartDocxFallback {
       );
     }
     sb.write('</w:tblPr>');
-    for (final row in grid) {
+    for (var rIdx = 0; rIdx < grid.length; rIdx++) {
+      final row = grid[rIdx];
+      final isHeaderRow = rIdx == 0;
+      final cellFill = isHeaderRow
+          ? 'E6F2F5'
+          : (rIdx.isOdd ? 'FFFFFF' : 'F8FAFC');
       sb.write('<w:tr>');
       for (final cellText in row) {
-        sb.write('<w:tc><w:p><w:pPr>');
+        sb.write(
+          '<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="$cellFill"/></w:tcPr><w:p><w:pPr>',
+        );
         if (isRtl) sb.write('<w:bidi/>');
         sb.write('</w:pPr>');
         sb.write(
@@ -504,8 +516,9 @@ class DartDocxFallback {
             table.columnDirection,
             options,
             22,
-            isBold: false,
+            isBold: isHeaderRow,
             isStrike: false,
+            hexColor: isHeaderRow ? '0F4C5C' : null,
           ),
         );
         sb.write('</w:p></w:tc>');

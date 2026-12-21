@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
@@ -194,8 +195,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         try {
           if (mounted) {
             setState(() {
-              _progressLabel =
-                  'جاري إرسال ملف الـ PDF كاملاً لـ Gemini دفعة واحدة (فائق السرعة)…';
+              _progressLabel = 'جاري تحويل الملف في وضع الأونلاين…';
               _progressValue = 0.45;
             });
           }
@@ -365,8 +365,12 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
             QualityIssue.tilt => l10n.qualityTilt,
           };
 
-    return Scaffold(
+    return GlassScaffoldBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         title: Text(l10n.scanNewDocument),
         actions: [
           if (_pages.isNotEmpty && !_isProcessing)
@@ -584,6 +588,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
             ),
         ],
       ),
+    ),
     );
   }
 }

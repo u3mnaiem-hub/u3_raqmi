@@ -17,6 +17,7 @@ class AppPreferencesData {
     this.highAccuracyMode = false,
     this.preserveLineBreaks = true,
     this.cloudConsentAccepted = false,
+    this.seenGeminiSetupPrompt = false,
     this.usageDateKey = '',
     this.dailyPagesProcessed = 0,
     this.formatting = const ExportFormattingOptions(),
@@ -28,6 +29,7 @@ class AppPreferencesData {
   final bool highAccuracyMode;
   final bool preserveLineBreaks;
   final bool cloudConsentAccepted;
+  final bool seenGeminiSetupPrompt;
   final String usageDateKey;
   final int dailyPagesProcessed;
   final ExportFormattingOptions formatting;
@@ -47,6 +49,7 @@ class AppPreferencesData {
     bool? highAccuracyMode,
     bool? preserveLineBreaks,
     bool? cloudConsentAccepted,
+    bool? seenGeminiSetupPrompt,
     String? usageDateKey,
     int? dailyPagesProcessed,
     ExportFormattingOptions? formatting,
@@ -58,6 +61,8 @@ class AppPreferencesData {
       highAccuracyMode: highAccuracyMode ?? this.highAccuracyMode,
       preserveLineBreaks: preserveLineBreaks ?? this.preserveLineBreaks,
       cloudConsentAccepted: cloudConsentAccepted ?? this.cloudConsentAccepted,
+      seenGeminiSetupPrompt:
+          seenGeminiSetupPrompt ?? this.seenGeminiSetupPrompt,
       usageDateKey: usageDateKey ?? this.usageDateKey,
       dailyPagesProcessed: dailyPagesProcessed ?? this.dailyPagesProcessed,
       formatting: formatting ?? this.formatting,
@@ -71,6 +76,7 @@ class AppPreferencesData {
         'highAccuracyMode': highAccuracyMode,
         'preserveLineBreaks': preserveLineBreaks,
         'cloudConsentAccepted': cloudConsentAccepted,
+        'seenGeminiSetupPrompt': seenGeminiSetupPrompt,
         'usageDateKey': usageDateKey,
         'dailyPagesProcessed': dailyPagesProcessed,
         'formatting': formatting.toJson(),
@@ -87,6 +93,7 @@ class AppPreferencesData {
       highAccuracyMode: json['highAccuracyMode'] == true,
       preserveLineBreaks: json['preserveLineBreaks'] != false,
       cloudConsentAccepted: json['cloudConsentAccepted'] == true,
+      seenGeminiSetupPrompt: json['seenGeminiSetupPrompt'] == true,
       usageDateKey: (json['usageDateKey'] as String?) ?? '',
       dailyPagesProcessed: (json['dailyPagesProcessed'] as int?) ?? 0,
       formatting: json['formatting'] is Map<String, dynamic>

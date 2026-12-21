@@ -38,7 +38,7 @@ class ExportFormattingOptions {
     this.headerText = '',
     this.includeSourceImages = true,
     this.arabicFontFamily = 'Arial',
-    this.styleHeadingsColorUnderline = false,
+    this.styleHeadingsColorUnderline = true,
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
@@ -151,7 +151,7 @@ class ExportFormattingOptions {
       headerText: (json['headerText'] as String?) ?? '',
       includeSourceImages: json['includeSourceImages'] != false,
       arabicFontFamily: (json['arabicFontFamily'] as String?) ?? 'Arial',
-      styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] == true,
+      styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] != false,
       autoNumberPages: json['autoNumberPages'] == true,
       paragraphListStyle: ParagraphListStyle.values.firstWhere(
         (e) => e.name == json['paragraphListStyle'],

@@ -5,7 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/security/secure_key_storage.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../ocr/data/gemini_ocr_engine.dart';
+import '../../settings/presentation/settings_screen.dart';
 import '../domain/models/document_models.dart';
 import 'document_providers.dart';
 
@@ -23,6 +27,66 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _query = '';
   _LibrarySort _sort = _LibrarySort.newest;
   List<DocumentRecord>? _searchResults;
+  bool _checkedFirstRun = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGeminiPrompt());
+  }
+
+  Future<void> _maybeShowGeminiPrompt() async {
+    if (_checkedFirstRun) return;
+    _checkedFirstRun = true;
+
+    // Wait briefly so persisted preferences hydrate before checking first-run flag
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    if (!mounted) return;
+
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs.seenGeminiSetupPrompt) return;
+
+    final geminiConfigured =
+        await GeminiOcrEngine(keyStorage: SecureKeyStorage()).isConfigured();
+    if (geminiConfigured || !mounted) return;
+
+    final isAr = prefs.languageCode == 'ar';
+    final notifier = ref.read(appPreferencesProvider.notifier);
+
+    final openSettings = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.auto_awesome, size: 36, color: Color(0xFF0EA5E9)),
+        title: Text(
+          isAr ? 'تفعيل محرك Gemini للـ OCR' : 'Enable Gemini OCR Engine',
+        ),
+        content: Text(
+          isAr
+              ? 'مرحباً بك في u3 ocr degitizer!\nللحصول على أعلى دقة في قراءة العربي وخط اليد وتحويل ملفات PDF أونلاين، يُرجى تفعيل مفتاح Gemini API في الإعدادات (مجاني من Google AI Studio).'
+              : 'Welcome to u3 ocr degitizer!\nFor maximum Arabic/English handwriting accuracy and online PDF conversion, please add your free Gemini API key in Settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'لاحقاً' : 'Later'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.key_outlined),
+            label: Text(isAr ? 'تفعيل المفتاح الآن' : 'Configure Key Now'),
+          ),
+        ],
+      ),
+    );
+
+    await notifier.update(
+      ref.read(appPreferencesProvider).copyWith(seenGeminiSetupPrompt: true),
+    );
+    if (openSettings == true && mounted) {
+      context.push('/settings');
+    }
+  }
 
   @override
   void dispose() {
@@ -122,133 +186,257 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final prefs = ref.watch(appPreferencesProvider);
+    final prefsNotifier = ref.read(appPreferencesProvider.notifier);
+    final isAr = prefs.languageCode == 'ar';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final docsAsync = ref.watch(documentsListProvider);
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.appName),
-            Text(
-              l10n.appSubtitle,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+    return GlassScaffoldBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Column(
+            children: [
+              // True Glassmorphic Header Bar with compact Language & Dark/Light icons
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                child: GlassContainer(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.asset(
+                          'assets/icon/app_icon.png',
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF0EA5E9), Color(0xFF0F4C5C)],
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Text(
+                              'U3',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.appName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              l10n.appSubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Compact Language Toggle Icon (AR / EN)
+                      GlassIconButton(
+                        tooltip: isAr ? 'Switch to English' : 'التبديل للعربية',
+                        onTap: () => prefsNotifier.update(
+                          prefs.copyWith(languageCode: isAr ? 'en' : 'ar'),
+                        ),
+                        child: Text(
+                          isAr ? 'EN' : 'ع',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Compact Dark / Light Mode Toggle Icon
+                      GlassIconButton(
+                        tooltip: isDark
+                            ? (isAr ? 'الوضع النهاري' : 'Light mode')
+                            : (isAr ? 'الوضع الليلي' : 'Dark mode'),
+                        onTap: () => prefsNotifier.update(
+                          prefs.copyWith(
+                            themeMode:
+                                isDark ? ThemeMode.light : ThemeMode.dark,
+                          ),
+                        ),
+                        child: Icon(
+                          isDark
+                              ? Icons.light_mode_rounded
+                              : Icons.dark_mode_rounded,
+                          size: 18,
+                          color: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFF0F4C5C),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Settings Icon
+                      GlassIconButton(
+                        tooltip: l10n.settings,
+                        onTap: () => context.push('/settings'),
+                        child: const Icon(Icons.settings_outlined, size: 19),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          PopupMenuButton<_LibrarySort>(
-            icon: const Icon(Icons.sort),
-            onSelected: (v) => setState(() => _sort = v),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: _LibrarySort.newest,
-                child: Text(isAr ? 'الأحدث أولاً' : 'Newest first'),
+
+              // Frosted Glass Search + Sort Row
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GlassContainer(
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: _runSearch,
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            icon: const Icon(Icons.search, size: 20),
+                            suffixIcon: _query.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 18),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      _runSearch('');
+                                    },
+                                  )
+                                : null,
+                            hintText: isAr
+                                ? 'بحث ذكي في العناوين والنصوص…'
+                                : 'Smart search in titles & OCR text…',
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PopupMenuButton<_LibrarySort>(
+                      onSelected: (v) => setState(() => _sort = v),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: _LibrarySort.newest,
+                          child: Text(isAr ? 'الأحدث أولاً' : 'Newest first'),
+                        ),
+                        PopupMenuItem(
+                          value: _LibrarySort.oldest,
+                          child: Text(isAr ? 'الأقدم أولاً' : 'Oldest first'),
+                        ),
+                        PopupMenuItem(
+                          value: _LibrarySort.title,
+                          child: Text(isAr ? 'حسب الاسم' : 'By title'),
+                        ),
+                      ],
+                      child: GlassContainer(
+                        borderRadius: 14,
+                        padding: const EdgeInsets.all(11),
+                        child: const Icon(Icons.sort, size: 20),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              PopupMenuItem(
-                value: _LibrarySort.oldest,
-                child: Text(isAr ? 'الأقدم أولاً' : 'Oldest first'),
-              ),
-              PopupMenuItem(
-                value: _LibrarySort.title,
-                child: Text(isAr ? 'حسب الاسم' : 'By title'),
+
+              // Saved Documents List (Glassmorphic Cards)
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: () async {
+                    ref.invalidate(documentsListProvider);
+                    if (_query.isNotEmpty) await _runSearch(_query);
+                  },
+                  child: docsAsync.when(
+                    data: (allDocs) {
+                      final docs = _applySort(_searchResults ?? allDocs);
+                      if (docs.isEmpty) {
+                        return ListView(
+                          padding: const EdgeInsets.all(24),
+                          children: [
+                            const SizedBox(height: 60),
+                            GlassContainer(
+                              borderRadius: 24,
+                              padding: const EdgeInsets.all(28),
+                              child: Column(
+                                children: [
+                                  Icon(
+                                    Icons.document_scanner_outlined,
+                                    size: 64,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    _query.isNotEmpty
+                                        ? (isAr
+                                            ? 'لا توجد نتائج مطابقة للبحث.'
+                                            : 'No matching documents found.')
+                                        : l10n.noDocumentsYet,
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodyLarge,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 96),
+                        itemCount: docs.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) => _DocumentCard(
+                          doc: docs[index],
+                          onRename: () => _renameDoc(docs[index]),
+                          onDuplicate: () => _duplicateDoc(docs[index]),
+                          onDelete: () => _deleteDoc(docs[index]),
+                        ),
+                      );
+                    },
+                    loading: () =>
+                        const Center(child: CircularProgressIndicator()),
+                    error: (e, _) => Center(child: Text('$e')),
+                  ),
+                ),
               ),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: l10n.settings,
-            onPressed: () => context.push('/settings'),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: TextField(
-              controller: _searchCtrl,
-              onChanged: _runSearch,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          _runSearch('');
-                        },
-                      )
-                    : null,
-                hintText: isAr
-                    ? 'بحث ذكي في العناوين والنصوص (يتجاهل التشكيل)…'
-                    : 'Arabic-aware search in titles & OCR text…',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                isDense: true,
-              ),
-            ),
-          ),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () async {
-                ref.invalidate(documentsListProvider);
-                if (_query.isNotEmpty) await _runSearch(_query);
-              },
-              child: docsAsync.when(
-                data: (allDocs) {
-                  final docs = _applySort(_searchResults ?? allDocs);
-                  if (docs.isEmpty) {
-                    return ListView(
-                      padding: const EdgeInsets.all(24),
-                      children: [
-                        const SizedBox(height: 80),
-                        Icon(
-                          Icons.document_scanner_outlined,
-                          size: 72,
-                          color: theme.colorScheme.primary.withOpacity(0.6),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _query.isNotEmpty
-                              ? (isAr
-                                  ? 'لا توجد نتائج مطابقة للبحث.'
-                                  : 'No matching documents found.')
-                              : l10n.noDocumentsYet,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyLarge,
-                        ),
-                      ],
-                    );
-                  }
-                  return ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                    itemCount: docs.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) => _DocumentCard(
-                      doc: docs[index],
-                      onRename: () => _renameDoc(docs[index]),
-                      onDuplicate: () => _duplicateDoc(docs[index]),
-                      onDelete: () => _deleteDoc(docs[index]),
-                    ),
-                  );
-                },
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => Center(child: Text('$e')),
-              ),
-            ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/capture'),
-        icon: const Icon(Icons.camera_alt_outlined),
-        label: Text(l10n.scanNewDocument),
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => context.push('/capture'),
+          icon: const Icon(Icons.camera_alt_outlined),
+          label: Text(l10n.scanNewDocument),
+        ),
       ),
     );
   }
@@ -274,19 +462,20 @@ class _DocumentCard extends StatelessWidget {
     final dateFmt =
         DateFormat.yMMMd(Localizations.localeOf(context).languageCode);
 
-    return Card(
+    return GlassContainer(
+      borderRadius: 18,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         onTap: () => context.push('/review/${doc.id}'),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 child: SizedBox(
-                  width: 58,
-                  height: 76,
+                  width: 54,
+                  height: 70,
                   child: doc.thumbnailPath != null &&
                           File(doc.thumbnailPath!).existsSync()
                       ? Image.file(
@@ -296,7 +485,8 @@ class _DocumentCard extends StatelessWidget {
                       : Container(
                           color: Theme.of(context)
                               .colorScheme
-                              .surfaceContainerHighest,
+                              .primary
+                              .withOpacity(0.16),
                           child: const Icon(Icons.description_outlined),
                         ),
                 ),
