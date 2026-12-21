@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -513,6 +514,124 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     );
   }
 
+  Future<void> _openInWordEditor() async {
+    if (_hasUnsavedText) {
+      await _saveEditedText(showToast: false);
+    }
+    final pages = _pages;
+    if (pages == null || pages.isEmpty) return;
+
+    setState(() => _exporting = true);
+    try {
+      final preserveBreaks = ref.read(preserveLineBreaksProvider);
+      final formatting = ref.read(exportFormattingProvider);
+      final layouts = await _prepareLayoutsForExport(pages, formatting);
+
+      final file = await ExportService(keyStorage: SecureKeyStorage()).exportDocx(
+        documentTitle: 'U3_Degitizer_Edit',
+        pages: layouts,
+        options: ExportOptions(
+          mode: ExportLayoutMode.flow,
+          format: ExportFormat.docx,
+          preserveLineBreaks: preserveBreaks,
+          arabicFontFamily: formatting.arabicFontFamily,
+          formatting: formatting,
+        ),
+      );
+
+      final res = await OpenFilex.open(
+        file.path,
+        type:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+      if (res.type != ResultType.done && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تعذر فتح تطبيق Word تلقائياً (${res.message}) — يمكنك مشاركة الملف وفتحه بـ Word.',
+            ),
+            action: SnackBarAction(
+              label: 'مشاركة',
+              onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر فتح الملف في Word: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<List<PageLayout>> _prepareLayoutsForExport(
+    List<DocumentPageRecord> pages,
+    ExportFormattingOptions formatting,
+  ) async {
+    final preprocessor = ImagePreprocessor();
+    final tempDir = await getTemporaryDirectory();
+    final layouts = <PageLayout>[];
+    for (final p in pages) {
+      final baseLayout = p.layout ??
+          const PageLayout(
+            widthPx: 2480,
+            heightPx: 3508,
+            readingDirection: 'rtl',
+          );
+      if (!formatting.includeSourceImages ||
+          !File(p.originalImagePath).existsSync() ||
+          p.originalImagePath.toLowerCase().endsWith('.pdf')) {
+        layouts.add(baseLayout);
+        continue;
+      }
+      final updatedBlocks = <OcrBlock>[];
+      for (final b in baseLayout.blocks) {
+        if (b.isVisualRegion &&
+            (b.croppedImagePath == null ||
+                !File(b.croppedImagePath!).existsSync())) {
+          try {
+            final cropBytes = await preprocessor.cropRegion(
+              imagePath: p.originalImagePath,
+              left: b.box.left,
+              top: b.box.top,
+              right: b.box.right,
+              bottom: b.box.bottom,
+              paddingFraction: 0.02,
+            );
+            final cropFile = File('${tempDir.path}/crop_${p.id}_${b.id}.png');
+            await cropFile.writeAsBytes(cropBytes, flush: true);
+            updatedBlocks.add(b.copyWith(croppedImagePath: cropFile.path));
+          } catch (_) {
+            updatedBlocks.add(b);
+          }
+        } else {
+          updatedBlocks.add(b);
+        }
+      }
+      layouts.add(
+        PageLayout(
+          widthPx: baseLayout.widthPx,
+          heightPx: baseLayout.heightPx,
+          physicalWidthMm: baseLayout.physicalWidthMm,
+          physicalHeightMm: baseLayout.physicalHeightMm,
+          orientationDegrees: baseLayout.orientationDegrees,
+          readingDirection: baseLayout.readingDirection,
+          margins: baseLayout.margins,
+          columnsCount: baseLayout.columnsCount,
+          hasRuledLines: baseLayout.hasRuledLines,
+          hasGrid: baseLayout.hasGrid,
+          blocks: updatedBlocks,
+          overallConfidence: baseLayout.overallConfidence,
+          engineUsed: baseLayout.engineUsed,
+        ),
+      );
+    }
+    return layouts;
+  }
+
   Future<void> _runExport({
     required ExportFormat format,
     required ExportLayoutMode mode,
@@ -525,68 +644,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     setState(() => _exporting = true);
     try {
       final formatting = ref.read(exportFormattingProvider);
-      final preprocessor = ImagePreprocessor();
-      final tempDir = await getTemporaryDirectory();
-
-      // If "includeSourceImages" is ON, crop any visual blocks (figures/stamps/signatures)
-      // straight from the source page image so DOCX/PDF embed them cleanly!
-      final layouts = <PageLayout>[];
-      for (final p in pages) {
-        final baseLayout = p.layout ??
-            const PageLayout(
-              widthPx: 2480,
-              heightPx: 3508,
-              readingDirection: 'rtl',
-            );
-        if (!formatting.includeSourceImages ||
-            !File(p.originalImagePath).existsSync()) {
-          layouts.add(baseLayout);
-          continue;
-        }
-        final updatedBlocks = <OcrBlock>[];
-        for (final b in baseLayout.blocks) {
-          if (b.isVisualRegion &&
-              (b.croppedImagePath == null ||
-                  !File(b.croppedImagePath!).existsSync())) {
-            try {
-              final cropBytes = await preprocessor.cropRegion(
-                imagePath: p.originalImagePath,
-                left: b.box.left,
-                top: b.box.top,
-                right: b.box.right,
-                bottom: b.box.bottom,
-                paddingFraction: 0.02,
-              );
-              final cropFile = File(
-                '${tempDir.path}/crop_${p.id}_${b.id}.png',
-              );
-              await cropFile.writeAsBytes(cropBytes, flush: true);
-              updatedBlocks.add(b.copyWith(croppedImagePath: cropFile.path));
-            } catch (_) {
-              updatedBlocks.add(b);
-            }
-          } else {
-            updatedBlocks.add(b);
-          }
-        }
-        layouts.add(
-          PageLayout(
-            widthPx: baseLayout.widthPx,
-            heightPx: baseLayout.heightPx,
-            physicalWidthMm: baseLayout.physicalWidthMm,
-            physicalHeightMm: baseLayout.physicalHeightMm,
-            orientationDegrees: baseLayout.orientationDegrees,
-            readingDirection: baseLayout.readingDirection,
-            margins: baseLayout.margins,
-            columnsCount: baseLayout.columnsCount,
-            hasRuledLines: baseLayout.hasRuledLines,
-            hasGrid: baseLayout.hasGrid,
-            blocks: updatedBlocks,
-            overallConfidence: baseLayout.overallConfidence,
-            engineUsed: baseLayout.engineUsed,
-          ),
-        );
-      }
+      final layouts = await _prepareLayoutsForExport(pages, formatting);
 
       final options = ExportOptions(
         mode: mode,
@@ -836,26 +894,29 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Row(
               children: [
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(
-                      value: true,
-                      icon: const Icon(Icons.auto_awesome, size: 16),
-                      label: Text(isAr ? 'معاينة منسّقة' : 'Styled View'),
-                    ),
-                    ButtonSegment(
-                      value: false,
-                      icon: const Icon(Icons.edit_note, size: 16),
-                      label: Text(isAr ? 'تعديل النص' : 'Edit Text'),
-                    ),
-                  ],
-                  selected: {_showStyledPreview},
-                  onSelectionChanged: (s) async {
-                    if (s.first && _hasUnsavedText) {
+                FilledButton.tonalIcon(
+                  onPressed: _exporting ? null : _openInWordEditor,
+                  icon: const Icon(Icons.description_outlined, size: 18),
+                  label: Text(
+                    isAr ? 'تعديل النص (فتح في Word)' : 'Edit in Word',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  tooltip: _showStyledPreview
+                      ? (isAr ? 'تعديل سريع داخل التطبيق' : 'Quick in-app edit')
+                      : (isAr ? 'معاينة منسّقة' : 'Styled preview'),
+                  onPressed: () async {
+                    if (!_showStyledPreview && _hasUnsavedText) {
                       await _saveEditedText(showToast: false);
                     }
-                    setState(() => _showStyledPreview = s.first);
+                    setState(() => _showStyledPreview = !_showStyledPreview);
                   },
+                  icon: Icon(
+                    _showStyledPreview
+                        ? Icons.edit_note
+                        : Icons.auto_awesome,
+                  ),
                 ),
               ],
             ),

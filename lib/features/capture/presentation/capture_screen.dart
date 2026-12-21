@@ -136,30 +136,45 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
           _pages.isEmpty && rawBytes.length <= 18 * 1024 * 1024;
 
       final imported = <String>[];
-      try {
-        int pageNum = 0;
-        await for (final rasterPage in Printing.raster(rawBytes, dpi: 150)) {
-          pageNum++;
-          final pngBytes = await rasterPage.toPng();
-          final outFile = File(
-            '${tempDir.path}/pdf_page_${DateTime.now().millisecondsSinceEpoch}_$pageNum.png',
-          );
-          await outFile.writeAsBytes(pngBytes, flush: true);
-          imported.add(outFile.path);
-          if (mounted) {
-            setState(() {
-              _progressLabel = 'تم تجهيز $pageNum صفحة من ملف PDF…';
-              _progressValue = (pageNum / (pageNum + 5)).clamp(0.1, 0.95);
-            });
+      if (canUseDirectPdf) {
+        // INSTANT IMPORT (~0.2s): only rasterize Page 1 thumbnail!
+        // Gemini reads the full PDF natively in 1 request — zero CPU waste!
+        try {
+          await for (final firstPage
+              in Printing.raster(rawBytes, pages: const [0], dpi: 96)) {
+            final pngBytes = await firstPage.toPng();
+            final thumbFile = File(
+              '${tempDir.path}/pdf_thumb_${DateTime.now().millisecondsSinceEpoch}.png',
+            );
+            await thumbFile.writeAsBytes(pngBytes, flush: true);
+            imported.add(thumbFile.path);
+            break;
           }
-          if (pageNum >= 120) break;
-        }
-      } catch (_) {
-        // Even if Android PDF rasterizer fails on a tricky PDF, still allow
-        // Gemini Native PDF OCR to convert the PDF directly!
-        if (canUseDirectPdf) {
+        } catch (_) {}
+        if (imported.isEmpty) {
           imported.add(savedPdfPath);
-        } else {
+        }
+      } else {
+        // Large PDF (> 18 MB): rasterize pages for per-page conversion
+        try {
+          int pageNum = 0;
+          await for (final rasterPage in Printing.raster(rawBytes, dpi: 150)) {
+            pageNum++;
+            final pngBytes = await rasterPage.toPng();
+            final outFile = File(
+              '${tempDir.path}/pdf_page_${DateTime.now().millisecondsSinceEpoch}_$pageNum.png',
+            );
+            await outFile.writeAsBytes(pngBytes, flush: true);
+            imported.add(outFile.path);
+            if (mounted) {
+              setState(() {
+                _progressLabel = 'تم تجهيز $pageNum صفحة من ملف PDF…';
+                _progressValue = (pageNum / (pageNum + 5)).clamp(0.1, 0.95);
+              });
+            }
+            if (pageNum >= 120) break;
+          }
+        } catch (_) {
           rethrow;
         }
       }

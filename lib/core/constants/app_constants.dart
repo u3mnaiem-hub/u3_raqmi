@@ -17,14 +17,14 @@ class AppConstants {
   static const int maxOcrRetries = 4;
   static const Duration ocrRequestTimeout = Duration(seconds: 60);
 
-  // Configurable Gemini model ID (frontier multimodal accuracy + fast speed)
-  static const String defaultGeminiModel = 'gemini-4-hydrogen';
+  // Fast & accurate Gemini model (responds in seconds like Gemini App)
+  static const String defaultGeminiModel = 'gemini-3.5-flash';
 
   // Automatic fallback chain if a model returns HTTP 404/429/503
   static const List<String> fallbackGeminiModels = [
-    'gemini-4-hydrogen',
     'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
   ];
 
   // Optional build-time Gemini API key injected via GitHub Actions Secret
