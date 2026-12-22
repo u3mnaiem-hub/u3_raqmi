@@ -163,7 +163,7 @@ class _TemplateThumbnailCard extends StatelessWidget {
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
           color: selected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+              ? theme.colorScheme.primaryContainer.withOpacity(0.45)
               : theme.colorScheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
@@ -262,7 +262,7 @@ class _TemplateThumbnailCard extends StatelessWidget {
                         ),
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: _miniLine(0.75, color: accent.withValues(alpha: 0.7)),
+                          child: _miniLine(0.75, color: accent.withOpacity(0.7)),
                         ),
                       ),
                     ] else ...[
