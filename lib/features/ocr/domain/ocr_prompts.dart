@@ -107,12 +107,18 @@ Output ONLY the clean formatted Markdown directly with no preamble or commentary
   }
 
   /// Gemini Rich Markdown Prompt for an ENTIRE multi-page PDF in ONE request!
-  static String buildRichMarkdownPdfPrompt(OcrRequestContext ctx) {
+  static String buildRichMarkdownPdfPrompt(
+    OcrRequestContext ctx, {
+    int? expectedPageCount,
+  }) {
+    final countNote = (expectedPageCount != null && expectedPageCount > 1)
+        ? '- This PDF contains EXACTLY $expectedPageCount pages. You MUST transcribe ALL $expectedPageCount pages completely from Page 1 through Page $expectedPageCount without stopping after page 1.\n'
+        : '';
     return '''
 ${buildRichMarkdownPrompt(ctx)}
 
-MULTI-PAGE PDF RULE:
-- Transcribe ALL pages in exact order from page 1 to the last page without omitting anything.
+MULTI-PAGE PDF RULE (CRITICAL):
+$countNote- Transcribe ALL pages in exact order from page 1 to the last page without omitting anything.
 - Insert the exact marker `[[PAGE_BREAK]]` on its own line between consecutive PDF pages.
 ''';
   }

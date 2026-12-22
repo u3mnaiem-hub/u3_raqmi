@@ -16,6 +16,7 @@ import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../export/data/preset_io_service.dart';
 import '../../export/domain/export_options.dart';
+import '../../export/presentation/widgets/template_selector_widget.dart';
 
 class AppPreferencesNotifier extends StateNotifier<AppPreferencesData> {
   AppPreferencesNotifier(this._storage) : super(const AppPreferencesData()) {
@@ -1035,66 +1036,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   Padding(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isAr ? 'قالب شكل الصفحة (Templates)' : 'Document Template',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: DocumentTemplate.values.map((tpl) {
-                            final selected = fmt.template == tpl;
-                            return ChoiceChip(
-                              label: Text(tpl.label(isAr: isAr)),
-                              selected: selected,
-                              onSelected: (_) =>
-                                  updateFmt(fmt.applyTemplate(tpl)),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          fmt.template.shortDescription(isAr: isAr),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  ListTile(
-                    title: Text(
-                      isAr
-                          ? 'حجم الخط الأساسي: ${fmt.bodyFontSizePt.toStringAsFixed(1)} pt'
-                          : 'Body Font Size: ${fmt.bodyFontSizePt.toStringAsFixed(1)} pt',
-                    ),
-                    subtitle: Slider(
-                      value: fmt.bodyFontSizePt.clamp(8.5, 18.0),
-                      min: 8.5,
-                      max: 18.0,
-                      divisions: 19,
-                      label: '${fmt.bodyFontSizePt.toStringAsFixed(1)} pt',
-                      onChanged: (v) =>
-                          updateFmt(fmt.copyWith(bodyFontSizePt: v)),
-                    ),
-                  ),
-                  ListTile(
-                    title: Text(
-                      isAr
-                          ? 'تباعد الأسطر (Line Spacing): ${fmt.lineSpacing.toStringAsFixed(2)}'
-                          : 'Line Spacing: ${fmt.lineSpacing.toStringAsFixed(2)}',
-                    ),
-                    subtitle: Slider(
-                      value: fmt.lineSpacing.clamp(1.0, 2.2),
-                      min: 1.0,
-                      max: 2.2,
-                      divisions: 12,
-                      label: fmt.lineSpacing.toStringAsFixed(2),
-                      onChanged: (v) =>
-                          updateFmt(fmt.copyWith(lineSpacing: v)),
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: TemplateSelectorSection(
+                      formatting: fmt,
+                      isAr: isAr,
+                      onChanged: updateFmt,
+                      showSliders: true,
                     ),
                   ),
                   ListTile(

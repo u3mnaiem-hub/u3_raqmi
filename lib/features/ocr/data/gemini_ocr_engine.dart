@@ -62,6 +62,7 @@ class GeminiOcrEngine implements OcrEngine {
   Future<List<PageLayout>> runNativePdfOcr({
     required Uint8List pdfBytes,
     required OcrRequestContext context,
+    int? expectedPageCount,
   }) async {
     final apiKey = await _effectiveGeminiKey();
     if (apiKey == null || apiKey.isEmpty) {
@@ -69,7 +70,10 @@ class GeminiOcrEngine implements OcrEngine {
     }
     final modelId =
         await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
-    final prompt = OcrPrompts.buildRichMarkdownPdfPrompt(context);
+    final prompt = OcrPrompts.buildRichMarkdownPdfPrompt(
+      context,
+      expectedPageCount: expectedPageCount,
+    );
 
     final rawMarkdown = await _callGeminiText(
       apiKey: apiKey,

@@ -332,8 +332,10 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
           }
           final pdfBytes = await File(_directPdfPath!).readAsBytes();
           final dictTerms = await db.topDictionaryTerms(limit: 60);
+          final expectedPages = _pages.length;
           final nativeLayouts = await geminiEngine.runNativePdfOcr(
             pdfBytes: pdfBytes,
+            expectedPageCount: expectedPages,
             context: OcrRequestContext(
               documentType: _docType,
               expectedLanguages: _expectedLanguages,
@@ -344,7 +346,12 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
             ),
           );
 
-          if (!_cancelled && nativeLayouts.isNotEmpty) {
+          // CRITICAL: Only accept the single-call native PDF result if Gemini
+          // actually returned ALL pages. If it stopped after page 1 or missed
+          // [[PAGE_BREAK]] markers, fall back to the per-page worker pool so
+          // every single page is converted!
+          final gotAllPages = nativeLayouts.length >= expectedPages;
+          if (!_cancelled && nativeLayouts.isNotEmpty && gotAllPages) {
             for (var i = 0; i < nativeLayouts.length; i++) {
               final srcImg = i < _pages.length ? _pages[i] : _pages.last;
               final origCopyPath = '${docDir.path}/page_${i}_orig.jpg';

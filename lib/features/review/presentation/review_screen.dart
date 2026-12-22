@@ -24,6 +24,7 @@ import '../../export/data/export_service.dart';
 import '../../export/data/pdf_export_service.dart';
 import '../../export/data/text_export_service.dart';
 import '../../export/domain/export_options.dart';
+import '../../export/presentation/widgets/template_selector_widget.dart';
 import '../../ocr/data/cloud_vision_engine.dart';
 import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
@@ -404,115 +405,134 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  l10n.exportDocument,
-                  style: Theme.of(ctx).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('Word (.docx)'),
-                      selected: selectedFormat == ExportFormat.docx,
-                      onSelected: (_) =>
-                          setSheetState(() => selectedFormat = ExportFormat.docx),
-                    ),
-                    ChoiceChip(
-                      label: const Text('PDF'),
-                      selected: selectedFormat == ExportFormat.pdf,
-                      onSelected: (_) =>
-                          setSheetState(() => selectedFormat = ExportFormat.pdf),
-                    ),
-                    ChoiceChip(
-                      label: Text(isAr ? 'PDF قابل للبحث' : 'Searchable PDF'),
-                      selected: selectedFormat == ExportFormat.searchablePdf,
-                      onSelected: (_) => setSheetState(
-                        () => selectedFormat = ExportFormat.searchablePdf,
+        builder: (ctx, setSheetState) {
+          final prefs = ref.read(appPreferencesProvider);
+          final sheetFmt = prefs.formatting;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    l10n.exportDocument,
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Word (.docx)'),
+                        selected: selectedFormat == ExportFormat.docx,
+                        onSelected: (_) => setSheetState(
+                            () => selectedFormat = ExportFormat.docx),
                       ),
-                    ),
-                    ChoiceChip(
-                      label: Text(isAr ? 'صورة PNG' : 'Image PNG'),
-                      selected: selectedFormat == ExportFormat.image,
-                      onSelected: (_) =>
-                          setSheetState(() => selectedFormat = ExportFormat.image),
-                    ),
-                    ChoiceChip(
-                      label: const Text('TXT'),
-                      selected: selectedFormat == ExportFormat.txt,
-                      onSelected: (_) =>
-                          setSheetState(() => selectedFormat = ExportFormat.txt),
-                    ),
-                    ChoiceChip(
-                      label: const Text('Markdown (.md)'),
-                      selected: selectedFormat == ExportFormat.markdown,
-                      onSelected: (_) => setSheetState(
-                        () => selectedFormat = ExportFormat.markdown,
+                      ChoiceChip(
+                        label: const Text('PDF'),
+                        selected: selectedFormat == ExportFormat.pdf,
+                        onSelected: (_) => setSheetState(
+                            () => selectedFormat = ExportFormat.pdf),
                       ),
+                      ChoiceChip(
+                        label: Text(isAr ? 'PDF قابل للبحث' : 'Searchable PDF'),
+                        selected: selectedFormat == ExportFormat.searchablePdf,
+                        onSelected: (_) => setSheetState(
+                          () => selectedFormat = ExportFormat.searchablePdf,
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: Text(isAr ? 'صورة PNG' : 'Image PNG'),
+                        selected: selectedFormat == ExportFormat.image,
+                        onSelected: (_) => setSheetState(
+                            () => selectedFormat = ExportFormat.image),
+                      ),
+                      ChoiceChip(
+                        label: const Text('TXT'),
+                        selected: selectedFormat == ExportFormat.txt,
+                        onSelected: (_) => setSheetState(
+                            () => selectedFormat = ExportFormat.txt),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Markdown (.md)'),
+                        selected: selectedFormat == ExportFormat.markdown,
+                        onSelected: (_) => setSheetState(
+                          () => selectedFormat = ExportFormat.markdown,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (selectedFormat == ExportFormat.docx ||
+                      selectedFormat == ExportFormat.pdf) ...[
+                    TemplateSelectorSection(
+                      formatting: sheetFmt,
+                      isAr: isAr,
+                      showSliders: true,
+                      onChanged: (updatedFmt) {
+                        ref
+                            .read(appPreferencesProvider.notifier)
+                            .update(prefs.copyWith(formatting: updatedFmt));
+                        setSheetState(() {});
+                      },
                     ),
+                    const Divider(height: 20),
                   ],
-                ),
-                const SizedBox(height: 10),
-                RadioListTile<ExportLayoutMode>(
-                  title: Text(l10n.exportFlowMode),
-                  value: ExportLayoutMode.flow,
-                  groupValue: selectedMode,
-                  onChanged: (v) => setSheetState(() => selectedMode = v!),
-                ),
-                RadioListTile<ExportLayoutMode>(
-                  title: Text(l10n.exportExactMode),
-                  value: ExportLayoutMode.exactPosition,
-                  groupValue: selectedMode,
-                  onChanged: (v) => setSheetState(() => selectedMode = v!),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _runExport(
-                            format: selectedFormat,
-                            mode: selectedMode,
-                            preserveBreaks: preserveBreaks,
-                            saveLocally: true,
-                          );
-                        },
-                        icon: const Icon(Icons.save_alt),
-                        label: Text(isAr ? 'حفظ على الجهاز' : 'Save locally'),
+                  RadioListTile<ExportLayoutMode>(
+                    title: Text(l10n.exportFlowMode),
+                    value: ExportLayoutMode.flow,
+                    groupValue: selectedMode,
+                    onChanged: (v) => setSheetState(() => selectedMode = v!),
+                  ),
+                  RadioListTile<ExportLayoutMode>(
+                    title: Text(l10n.exportExactMode),
+                    value: ExportLayoutMode.exactPosition,
+                    groupValue: selectedMode,
+                    onChanged: (v) => setSheetState(() => selectedMode = v!),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _runExport(
+                              format: selectedFormat,
+                              mode: selectedMode,
+                              preserveBreaks: preserveBreaks,
+                              saveLocally: true,
+                            );
+                          },
+                          icon: const Icon(Icons.save_alt),
+                          label: Text(isAr ? 'حفظ على الجهاز' : 'Save locally'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _runExport(
-                            format: selectedFormat,
-                            mode: selectedMode,
-                            preserveBreaks: preserveBreaks,
-                            saveLocally: false,
-                          );
-                        },
-                        icon: const Icon(Icons.share_outlined),
-                        label: Text(isAr ? 'مشاركة' : 'Share'),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _runExport(
+                              format: selectedFormat,
+                              mode: selectedMode,
+                              preserveBreaks: preserveBreaks,
+                              saveLocally: false,
+                            );
+                          },
+                          icon: const Icon(Icons.share_outlined),
+                          label: Text(isAr ? 'مشاركة' : 'Share'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
