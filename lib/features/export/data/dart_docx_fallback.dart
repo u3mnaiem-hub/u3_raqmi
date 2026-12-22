@@ -92,10 +92,21 @@ class DartDocxFallback {
     final hasWatermarkPng = hasWatermark &&
         watermarkPngBytes != null &&
         watermarkPngBytes.isNotEmpty;
+    final hasDateTimeHeader = fmt.includeDateTimeFooter;
+    // Layout-safety guard: omit QR if page is in Original Layout mode or too dense
+    // so it NEVER overflows or ruins the original page layout!
+    final anyPageTooDense = pages.any((p) {
+      final lineCount = p.blocks.fold<int>(0, (sum, b) => sum + b.lines.length);
+      final reachesVeryBottom = p.blocks.any((b) => b.box.bottom > 0.89);
+      return lineCount > 26 || reachesVeryBottom;
+    });
+    final allowQrSafely = fmt.smartReflowLayout && !anyPageTooDense;
     final hasFooterQr = fmt.hasFooterQrCode &&
+        allowQrSafely &&
         footerQrPngBytes != null &&
         footerQrPngBytes.isNotEmpty;
-    final hasHeaderPart = hasHeaderText || hasWatermark || hasHeaderLogo;
+    final hasHeaderPart =
+        hasHeaderText || hasWatermark || hasHeaderLogo || hasDateTimeHeader;
 
     final mediaFiles = <String, Uint8List>{};
     final mediaRelIds = <String, String>{}; // path -> rId
@@ -103,8 +114,9 @@ class DartDocxFallback {
     final documentXml = _buildDocumentXml(
       pages: pages,
       options: options,
-      hasHeaderText: hasHeaderText || hasHeaderLogo,
+      hasHeaderText: hasHeaderText || hasHeaderLogo || hasDateTimeHeader,
       hasWatermark: hasWatermark,
+      hasFooterQr: hasFooterQr,
       mediaFiles: mediaFiles,
       mediaRelIds: mediaRelIds,
     );
@@ -195,6 +207,7 @@ class DartDocxFallback {
             options: options,
             includeHeaderText: hasHeaderText,
             includeHeaderLogo: hasHeaderLogo,
+            includeDateTimeHeader: hasDateTimeHeader,
             includeWatermark: hasWatermark,
             useDrawingMlWatermarkPng: hasWatermarkPng,
           ),
@@ -221,6 +234,7 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool includeHeaderText,
     bool includeHeaderLogo = false,
+    bool includeDateTimeHeader = false,
     required bool includeWatermark,
     bool useDrawingMlWatermarkPng = false,
   }) {
@@ -236,6 +250,21 @@ class DartDocxFallback {
     final wmCy = (hMm * 0.85 * _emuPerMm).round();
 
     final sb = StringBuffer();
+    if (includeDateTimeHeader) {
+      final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+      final dtJc = switch (fmt.dateTimeAlignment) {
+        HorizontalSlot.right => 'right',
+        HorizontalSlot.center => 'center',
+        HorizontalSlot.left => 'left',
+      };
+      sb.write(
+        '<w:p><w:pPr><w:jc w:val="$dtJc"/><w:spacing w:before="0" w:after="40"/></w:pPr>'
+        '<w:r><w:rPr>'
+        '<w:rFonts w:ascii="$wmFont" w:hAnsi="$wmFont" w:cs="$wmFont"/>'
+        '<w:color w:val="666666"/><w:sz w:val="16"/><w:szCs w:val="16"/>'
+        '</w:rPr><w:t xml:space="preserve">${_esc(nowStr)}</w:t></w:r></w:p>',
+      );
+    }
     if (includeHeaderLogo) {
       final logoJc = switch (fmt.customLogoPlacement) {
         CustomLogoPlacement.topRight => 'right',
@@ -333,7 +362,6 @@ class DartDocxFallback {
     bool hasFooterQr = false,
   }) {
     final fmt = options.formatting;
-    final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final font = _esc(options.arabicFontFamily);
 
     String makeTextRun(String txt, {String color = '666666', int sz = 16}) =>
@@ -349,9 +377,6 @@ class DartDocxFallback {
       if (fmt.footerAlignment == slot) {
         items.add(makeTextRun(ExportFormattingOptions.mandatoryFooterText));
       }
-      if (fmt.includeDateTimeFooter && fmt.dateTimeAlignment == slot) {
-        items.add(makeTextRun(nowStr));
-      }
       if (includeAutoPageNumber && fmt.pageNumberAlignment == slot) {
         items.add('<w:fldSimple w:instr="PAGE"/>');
       }
@@ -363,14 +388,25 @@ class DartDocxFallback {
     final centerTextXml = buildSlotXml(HorizontalSlot.center);
     final rightXml = buildSlotXml(HorizontalSlot.right);
 
+    final (wMm, _) = fmt.resolvedPageSizeMm;
+    final pageWTwips = (wMm * _mmToTwips).round();
+    final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
+    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
+    final sideW = fmt.hasCustomFooterWebsite
+        ? (printableW * 0.27).round()
+        : (printableW / 3).round();
+    final centerW = printableW - (sideW * 2);
+
     final centerParagraphs = StringBuffer();
     if (hasFooterQr) {
-      final qrSizeEmu = 15 * _emuPerMm; // 15mm x 15mm crisp QR
+      final qrSizeEmu = 10 * _emuPerMm; // Compact 10mm x 10mm scannable QR
       centerParagraphs.write('''
-        <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="40"/></w:pPr><w:r><w:drawing>
+        <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
           <wp:inline distT="0" distB="0" distL="0" distR="0">
             <wp:extent cx="$qrSizeEmu" cy="$qrSizeEmu"/>
+            <wp:effectExtent l="0" t="0" r="0" b="0"/>
             <wp:docPr id="905" name="FooterQrCode"/>
+            <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
             <a:graphic>
               <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic>
@@ -385,7 +421,7 @@ class DartDocxFallback {
     }
     if (fmt.hasCustomFooterWebsite) {
       centerParagraphs.write(
-        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>'
         '${makeTextRun(fmt.customFooterWebsite.trim(), color: '1D4ED8', sz: 14)}'
         '</w:p>',
       );
@@ -396,26 +432,32 @@ class DartDocxFallback {
       );
     }
 
-    final sideW = fmt.hasCustomFooterWebsite ? 1400 : 1667;
-    final centerW = fmt.hasCustomFooterWebsite ? 2200 : 1666;
-
-    // 3-column borderless table: Left | Dedicated Center (Website + QR) | Right
+    // Valid OOXML 3-column fixed-layout borderless table with tblGrid + trailing <w:p/>
+    // so Microsoft Word Android & Desktop anchor the QR & website strictly at the bottom.
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:tbl>
     <w:tblPr>
-      <w:tblW w:w="5000" w:type="pct"/>
+      <w:tblW w:w="$printableW" w:type="dxa"/>
+      <w:tblLayout w:type="fixed"/>
       <w:tblBorders>
-        <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>
+        <w:top w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
+        <w:left w:val="none"/><w:bottom w:val="none"/>
         <w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
       </w:tblBorders>
     </w:tblPr>
+    <w:tblGrid>
+      <w:gridCol w:w="$sideW"/>
+      <w:gridCol w:w="$centerW"/>
+      <w:gridCol w:w="$sideW"/>
+    </w:tblGrid>
     <w:tr>
-      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/></w:pPr>$leftXml</w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr>$centerParagraphs</w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr>$rightXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="40" w:after="0"/></w:pPr>$leftXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>$centerParagraphs</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="0"/></w:pPr>$rightXml</w:p></w:tc>
     </w:tr>
   </w:tbl>
+  <w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>
 </w:ftr>''';
   }
 
@@ -424,6 +466,7 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool hasHeaderText,
     required bool hasWatermark,
+    bool hasFooterQr = false,
     required Map<String, Uint8List> mediaFiles,
     required Map<String, String> mediaRelIds,
   }) {
@@ -612,15 +655,17 @@ class DartDocxFallback {
     }
 
     final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
-    final footerTwips =
-        (fmt.effectiveFooterHeightMm * _mmToTwips).round().clamp(280, 2600);
-    final bottomMarginTwips =
-        (fmt.effectiveBottomMarginMm * _mmToTwips).round().clamp(280, 3200);
-    final bottomTwips = math.max(
-      bottomMarginTwips,
-      footerTwips + (fmt.hasFooterQrCode ? 900 : 360),
-    );
-    final headerTwips = hasHeaderText ? math.min(marginTwips, 480) : 360;
+    // Keep w:footer snug near the bottom paper edge (~5mm) and keep w:bottom
+    // gentle so the original page layout & page breaks are NEVER disrupted.
+    final footerTwips = hasFooterQr
+        ? 280 // ~5mm from bottom edge
+        : (fmt.footerHeightMm * _mmToTwips).round().clamp(280, 680);
+    final bottomTwips = hasFooterQr
+        ? math.max(marginTwips, footerTwips + 740) // ~18mm total bottom clearance
+        : fmt.hasCustomFooterWebsite
+            ? math.max(marginTwips, footerTwips + 440)
+            : math.max(marginTwips, footerTwips + 340);
+    final headerTwips = hasHeaderText ? math.min(marginTwips, 460) : 340;
 
     final marginXml = isExact
         ? '<w:pgMar w:top="0" w:right="0" w:bottom="$bottomTwips" w:left="0" w:header="$headerTwips" w:footer="$footerTwips"/>'

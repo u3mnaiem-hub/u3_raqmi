@@ -53,7 +53,6 @@ class PdfExportService {
       hMm * PdfPageFormat.mm,
     );
     final marginPt = fmt.marginMm * PdfPageFormat.mm;
-    final bottomMarginPt = fmt.effectiveBottomMarginMm * PdfPageFormat.mm;
     final footerHeightPt = fmt.effectiveFooterHeightMm * PdfPageFormat.mm;
     final hasHeader =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
@@ -86,9 +85,30 @@ class PdfExportService {
     pw.Widget? buildHeaderWidget(int pageNumber) {
       final showHeaderText = hasHeader &&
           !(fmt.headerMode == PageHeaderMode.firstPageOnly && pageNumber != 1);
-      if (!showHeaderText && !logoInHeader) return null;
+      final showDateTime = fmt.includeDateTimeFooter;
+      if (!showHeaderText && !logoInHeader && !showDateTime) return null;
 
       final headerItems = <pw.Widget>[];
+      if (showDateTime) {
+        final dtAlign = switch (fmt.dateTimeAlignment) {
+          HorizontalSlot.right => pw.Alignment.centerRight,
+          HorizontalSlot.center => pw.Alignment.center,
+          HorizontalSlot.left => pw.Alignment.centerLeft,
+        };
+        headerItems.add(
+          pw.Align(
+            alignment: dtAlign,
+            child: pw.Text(
+              nowStr,
+              style: pw.TextStyle(
+                font: regularFont,
+                fontSize: 8,
+                color: _footerGrey,
+              ),
+            ),
+          ),
+        );
+      }
       if (logoInHeader) {
         final logoAlign = switch (fmt.customLogoPlacement) {
           CustomLogoPlacement.topRight => pw.Alignment.centerRight,
@@ -144,14 +164,15 @@ class PdfExportService {
       );
     }
 
-    pw.Widget buildFooterWidget(int pageNumber, bool hasExistingPageNum) {
+    pw.Widget buildFooterWidget(
+      int pageNumber,
+      bool hasExistingPageNum, {
+      required bool allowQrOnPage,
+    }) {
       String slotText(HorizontalSlot slot) {
         final parts = <String>[];
         if (fmt.footerAlignment == slot) {
           parts.add(ExportFormattingOptions.mandatoryFooterText);
-        }
-        if (fmt.includeDateTimeFooter && fmt.dateTimeAlignment == slot) {
-          parts.add(nowStr);
         }
         if (fmt.autoNumberPages &&
             !hasExistingPageNum &&
@@ -169,18 +190,19 @@ class PdfExportService {
 
       final centerText = slotText(HorizontalSlot.center);
       final website = fmt.customFooterWebsite.trim();
+      final showQrHere = fmt.hasFooterQrCode && allowQrOnPage;
       final centerChildren = <pw.Widget>[];
-      if (fmt.hasFooterQrCode) {
+      if (showQrHere) {
         centerChildren.add(
           pw.BarcodeWidget(
             barcode: pw.Barcode.qrCode(),
             data: website,
-            width: 42,
-            height: 42,
+            width: 28,
+            height: 28,
             drawText: false,
           ),
         );
-        centerChildren.add(pw.SizedBox(height: 2));
+        centerChildren.add(pw.SizedBox(height: 1.5));
       }
       if (fmt.hasCustomFooterWebsite) {
         centerChildren.add(
@@ -283,6 +305,11 @@ class PdfExportService {
       final page = pages[pi];
       final hasExistingPageNum =
           page.blocks.any((b) => b.type == BlockType.pageNumber);
+      final pageLineCount =
+          page.blocks.fold<int>(0, (sum, b) => sum + b.lines.length);
+      final pageTooDense =
+          pageLineCount > 26 || page.blocks.any((b) => b.box.bottom > 0.89);
+      final allowQrOnPage = fmt.smartReflowLayout && !pageTooDense;
       final pageFormat = configuredFormat;
 
       final pageDecoration = fmt.addPageBorder
@@ -383,7 +410,11 @@ class PdfExportService {
                     left: 12,
                     right: 12,
                     bottom: 4,
-                    child: buildFooterWidget(pi + 1, hasExistingPageNum),
+                    child: buildFooterWidget(
+                      pi + 1,
+                      hasExistingPageNum,
+                      allowQrOnPage: false,
+                    ),
                   ),
                 ],
               ),
@@ -395,12 +426,7 @@ class PdfExportService {
           pw.MultiPage(
             pageTheme: pw.PageTheme(
               pageFormat: pageFormat,
-              margin: pw.EdgeInsets.fromLTRB(
-                marginPt,
-                marginPt,
-                marginPt,
-                bottomMarginPt,
-              ),
+              margin: pw.EdgeInsets.all(marginPt),
               theme: theme,
               buildBackground: (fmt.addPageBorder || wmWidget != null)
                   ? (_) => pw.FullPage(
@@ -421,8 +447,11 @@ class PdfExportService {
             ),
             header: (ctx) =>
                 buildHeaderWidget(ctx.pageNumber) ?? pw.SizedBox.shrink(),
-            footer: (ctx) =>
-                buildFooterWidget(ctx.pageNumber, hasExistingPageNum),
+            footer: (ctx) => buildFooterWidget(
+              ctx.pageNumber,
+              hasExistingPageNum,
+              allowQrOnPage: allowQrOnPage,
+            ),
             build: (ctx) => page.blocks.map((block) {
               if (block.isVisualRegion) {
                 if (!fmt.includeSourceImages) return pw.SizedBox.shrink();
@@ -823,7 +852,7 @@ class PdfExportService {
     }
   }
 
-  /// Renders a crisp black-on-white QR Code PNG for embedding in Word (.docx) footers.
+  /// Renders a crisp black-on-white QR Code PNG with proper quiet zone for Word (.docx) footers.
   Future<Uint8List?> renderQrCodePng(String data) async {
     final clean = data.trim();
     if (clean.isEmpty) return null;
@@ -831,14 +860,14 @@ class PdfExportService {
       final pdf = pw.Document();
       pdf.addPage(
         pw.Page(
-          pageFormat: const PdfPageFormat(140, 140),
-          margin: const pw.EdgeInsets.all(6),
+          pageFormat: const PdfPageFormat(200, 200),
+          margin: const pw.EdgeInsets.all(16),
           build: (_) => pw.Center(
             child: pw.BarcodeWidget(
               barcode: pw.Barcode.qrCode(),
               data: clean,
-              width: 128,
-              height: 128,
+              width: 168,
+              height: 168,
               drawText: false,
             ),
           ),

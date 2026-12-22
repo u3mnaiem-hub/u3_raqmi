@@ -50,7 +50,7 @@ class ExportFormattingOptions {
     this.customLogoPlacement = CustomLogoPlacement.none,
     this.footerAlignment = HorizontalSlot.left,
     this.pageNumberAlignment = HorizontalSlot.center,
-    this.dateTimeAlignment = HorizontalSlot.right,
+    this.dateTimeAlignment = HorizontalSlot.left,
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
@@ -106,23 +106,20 @@ class ExportFormattingOptions {
   bool get hasCustomFooterWebsite => customFooterWebsite.trim().isNotEmpty;
   bool get hasFooterQrCode => includeFooterQrCode && hasCustomFooterWebsite;
 
-  /// Automatically expands footer height when a website URL or QR code is enabled.
+  /// Gentle footer height — never bloats the page or breaks layout.
   double get effectiveFooterHeightMm {
     if (hasFooterQrCode) {
-      return footerHeightMm < 24.0 ? 24.0 : footerHeightMm;
+      return footerHeightMm < 15.0 ? 15.0 : footerHeightMm;
     }
     if (hasCustomFooterWebsite) {
-      return footerHeightMm < 14.0 ? 14.0 : footerHeightMm;
+      return footerHeightMm < 12.0 ? 12.0 : footerHeightMm;
     }
     return footerHeightMm;
   }
 
-  /// Automatically expands bottom margin so page body never overlaps the QR footer.
+  /// Preserves page margins closely so original layout stays intact.
   double get effectiveBottomMarginMm {
     if (hasFooterQrCode) {
-      return marginMm < 28.0 ? 28.0 : marginMm;
-    }
-    if (hasCustomFooterWebsite) {
       return marginMm < 18.0 ? 18.0 : marginMm;
     }
     return marginMm;
@@ -259,7 +256,7 @@ class ExportFormattingOptions {
       ),
       dateTimeAlignment: HorizontalSlot.values.firstWhere(
         (e) => e.name == json['dateTimeAlignment'],
-        orElse: () => HorizontalSlot.right,
+        orElse: () => HorizontalSlot.left,
       ),
       autoNumberPages: json['autoNumberPages'] == true,
       paragraphListStyle: ParagraphListStyle.values.firstWhere(

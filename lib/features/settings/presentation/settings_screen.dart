@@ -847,8 +847,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   SwitchListTile(
                     title: Text(
                       isAr
-                          ? 'إضافة التاريخ والوقت في تذييل الصفحة'
-                          : 'Include date & time in footer',
+                          ? 'إضافة التاريخ والوقت في رأس الصفحة (أعلى اليسار)'
+                          : 'Include date & time in page header (top-left)',
                       style: const TextStyle(fontSize: 13.5),
                     ),
                     value: fmt.includeDateTimeFooter,
@@ -858,8 +858,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   if (fmt.includeDateTimeFooter)
                     _buildSlotSelector(
                       title: isAr
-                          ? 'موضع التاريخ والوقت'
-                          : 'Date & Time Position',
+                          ? 'موضع التاريخ والوقت في رأس الصفحة'
+                          : 'Header Date & Time Position',
                       value: fmt.dateTimeAlignment,
                       isAr: isAr,
                       onChanged: (s) =>
@@ -886,14 +886,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   SwitchListTile(
                     title: Text(
                       isAr
-                          ? 'إضافة QR Code للموقع في منتصف تذييل الصفحة'
-                          : 'Include QR Code in center footer',
+                          ? 'إضافة QR Code صغير في منتصف تذييل الصفحة'
+                          : 'Include compact QR Code in center footer',
                       style: const TextStyle(fontSize: 13.5),
                     ),
                     subtitle: Text(
                       isAr
-                          ? 'يتم تكبير الهامش السفلي وتذييل الصفحة تلقائياً ليناسب حجم الـ QR Code'
-                          : 'Auto-expands bottom margin & footer height to fit the QR code',
+                          ? 'بحجم مدمج يحافظ على تنسيق الصفحة الأصلية (ويُحذف تلقائياً من الصفحات المزدحمة)'
+                          : 'Compact size that preserves original layout (auto-omitted on dense pages)',
                       style: const TextStyle(fontSize: 11.5),
                     ),
                     value: fmt.includeFooterQrCode,
