@@ -23,25 +23,49 @@ class PdfExportService {
   static const PdfColor _headingAccent = PdfColor.fromInt(0xFF0F4C5C);
   static const PdfColor _footerGrey = PdfColor.fromInt(0xFF666666);
 
+  // Cached Amiri fonts so repeated exports skip asset I/O and TTF parsing.
+  static pw.Font? _cachedRegularFont;
+  static pw.Font? _cachedBoldFont;
+
+  static Future<(pw.Font?, pw.Font?)> _loadAmiriFonts() async {
+    if (_cachedRegularFont != null && _cachedBoldFont != null) {
+      return (_cachedRegularFont, _cachedBoldFont);
+    }
+    try {
+      final regData = await rootBundle.load('assets/fonts/Amiri-Regular.ttf');
+      _cachedRegularFont = pw.Font.ttf(regData);
+      final boldData = await rootBundle.load('assets/fonts/Amiri-Bold.ttf');
+      _cachedBoldFont = pw.Font.ttf(boldData);
+    } catch (_) {}
+    return (_cachedRegularFont, _cachedBoldFont);
+  }
+
   Future<Uint8List> _buildPdfBytes({
     required String documentTitle,
     required List<PageLayout> pages,
     required ExportOptions options,
   }) async {
-    pw.Font? regularFont;
-    pw.Font? boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/Amiri-Regular.ttf');
-      regularFont = pw.Font.ttf(regData);
-      final boldData = await rootBundle.load('assets/fonts/Amiri-Bold.ttf');
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {}
+    final (regularFont, boldFont) = await _loadAmiriFonts();
 
     final fmt = options.formatting;
+    final tpl = fmt.template;
     final smartReflow = fmt.smartReflowLayout;
+    final baseBodyPt = fmt.bodyFontSizePt.clamp(8.5, 18.0);
+    final lineSpacingPt =
+        (baseBodyPt * (fmt.lineSpacing.clamp(1.0, 2.2) - 1.0) * 1.15)
+            .clamp(0.0, 24.0);
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final headingColor = PdfColor.fromInt(
       int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
+    );
+    final calloutBgColor = PdfColor.fromInt(
+      int.tryParse('0xFF${tpl.calloutBgHex}') ?? 0xFFEFF6FF,
+    );
+    final calloutBarColor = PdfColor.fromInt(
+      int.tryParse('0xFF${tpl.calloutBarHex}') ?? 0xFF0EA5E9,
+    );
+    final tableHeaderBgColor = PdfColor.fromInt(
+      int.tryParse('0xFF${tpl.tableHeaderBgHex}') ?? 0xFFE6F2F5,
     );
     final borderColor = PdfColor.fromInt(
       int.tryParse('0xFF${fmt.pageBorderColorHex}') ?? 0xFF0F4C5C,
@@ -667,7 +691,7 @@ class PdfExportService {
                           pw.TableRow(
                             decoration: pw.BoxDecoration(
                               color: r == 0
-                                  ? const PdfColor.fromInt(0xFFE6F2F5)
+                                  ? tableHeaderBgColor
                                   : (r.isOdd
                                       ? PdfColors.white
                                       : const PdfColor.fromInt(0xFFF8FAFC)),
@@ -682,11 +706,11 @@ class PdfExportService {
                                       font: r == 0
                                           ? (boldFont ?? regularFont)
                                           : regularFont,
-                                      fontSize: 10,
+                                      fontSize: (baseBodyPt - 1.0).clamp(8.0, 14.0),
                                       fontWeight: r == 0
                                           ? pw.FontWeight.bold
                                           : pw.FontWeight.normal,
-                                      color: r == 0 ? _headingAccent : null,
+                                      color: r == 0 ? headingColor : null,
                                     ),
                                   ),
                                 ),
@@ -721,30 +745,54 @@ class PdfExportService {
                 }
               }
               final isHeading = block.type == BlockType.heading;
+              final isTitle =
+                  isHeading && block.fontSizeClass == FontSizeClass.title;
               final isCallout = block.type == BlockType.annotation;
-              final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
+              final useTitleBanner = isTitle && tpl.useTitleBanner;
+              final styleHeading =
+                  isHeading && fmt.styleHeadingsColorUnderline && !useTitleBanner;
               final activeHeadingColor = headingColor;
               final fontSize = switch (block.fontSizeClass) {
-                FontSizeClass.title => 17.0,
-                FontSizeClass.large => 14.5,
-                FontSizeClass.small => 9.5,
-                FontSizeClass.normal => isHeading ? 13.0 : 11.0,
+                FontSizeClass.title => baseBodyPt * 1.55,
+                FontSizeClass.large => baseBodyPt * 1.32,
+                FontSizeClass.small => baseBodyPt * 0.86,
+                FontSizeClass.normal =>
+                  isHeading ? baseBodyPt * 1.18 : baseBodyPt,
               };
 
-              final spans = RichMarkdownParser.parseInlineSpans(text);
-              final richWidget = pw.Directionality(
-                textDirection: block.direction == 'rtl'
-                    ? pw.TextDirection.rtl
-                    : pw.TextDirection.ltr,
-                child: pw.RichText(
-                  textAlign: (smartReflow &&
-                          block.type == BlockType.paragraph &&
-                          text.length > 45)
-                      ? pw.TextAlign.justify
-                      : (isHeading &&
-                              block.fontSizeClass == FontSizeClass.title
-                          ? pw.TextAlign.center
-                          : pw.TextAlign.start),
+              final textAlign = isTitle
+                  ? pw.TextAlign.center
+                  : pw.TextAlign.start;
+              final textDir = block.direction == 'rtl'
+                  ? pw.TextDirection.rtl
+                  : pw.TextDirection.ltr;
+
+              // Fast path: skip RichMarkdown regex parsing & RichText when plain
+              final hasInlineMd =
+                  text.contains('**') || text.contains('~~');
+              final pw.Widget textContent;
+              if (!hasInlineMd) {
+                textContent = pw.Text(
+                  text,
+                  textAlign: textAlign,
+                  style: pw.TextStyle(
+                    font: isHeading ? (boldFont ?? regularFont) : regularFont,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacingPt,
+                    fontWeight:
+                        isHeading ? pw.FontWeight.bold : pw.FontWeight.normal,
+                    color: useTitleBanner
+                        ? PdfColors.white
+                        : (styleHeading ? activeHeadingColor : null),
+                    decoration: styleHeading
+                        ? pw.TextDecoration.underline
+                        : pw.TextDecoration.none,
+                  ),
+                );
+              } else {
+                final spans = RichMarkdownParser.parseInlineSpans(text);
+                textContent = pw.RichText(
+                  textAlign: textAlign,
                   text: pw.TextSpan(
                     children: spans.map((sp) {
                       final spanBold = isHeading || sp.isBold;
@@ -755,14 +803,17 @@ class PdfExportService {
                               ? (boldFont ?? regularFont)
                               : regularFont,
                           fontSize: fontSize,
+                          lineSpacing: lineSpacingPt,
                           fontWeight: spanBold
                               ? pw.FontWeight.bold
                               : pw.FontWeight.normal,
-                          color: styleHeading
-                              ? activeHeadingColor
-                              : (sp.isBold && !isHeading
+                          color: useTitleBanner
+                              ? PdfColors.white
+                              : (styleHeading
                                   ? activeHeadingColor
-                                  : null),
+                                  : (sp.isBold && !isHeading
+                                      ? activeHeadingColor
+                                      : null)),
                           decoration: styleHeading
                               ? pw.TextDecoration.underline
                               : (sp.isStrike
@@ -772,18 +823,39 @@ class PdfExportService {
                       );
                     }).toList(),
                   ),
-                ),
+                );
+              }
+
+              final richWidget = pw.Directionality(
+                textDirection: textDir,
+                child: textContent,
               );
 
-              if (isCallout) {
+              if (useTitleBanner) {
+                return pw.Container(
+                  width: double.infinity,
+                  margin: const pw.EdgeInsets.only(top: 6, bottom: 10),
+                  padding: const pw.EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: pw.BoxDecoration(
+                    color: headingColor,
+                    borderRadius: pw.BorderRadius.circular(6),
+                  ),
+                  child: richWidget,
+                );
+              }
+
+              if (isCallout && tpl.showCalloutBox) {
                 return pw.Container(
                   margin: const pw.EdgeInsets.symmetric(vertical: 6),
                   padding: const pw.EdgeInsets.all(8),
-                  decoration: const pw.BoxDecoration(
-                    color: PdfColor.fromInt(0xFFEFF6FF),
+                  decoration: pw.BoxDecoration(
+                    color: calloutBgColor,
                     border: pw.Border(
                       right: pw.BorderSide(
-                        color: PdfColor.fromInt(0xFF0EA5E9),
+                        color: calloutBarColor,
                         width: 3,
                       ),
                     ),
@@ -804,9 +876,7 @@ class PdfExportService {
                           border: pw.Border(
                             bottom: pw.BorderSide(
                               color: headingColor,
-                              width: block.fontSizeClass == FontSizeClass.title
-                                  ? 1.4
-                                  : 0.8,
+                              width: isTitle ? 1.4 : 0.8,
                             ),
                           ),
                         ),

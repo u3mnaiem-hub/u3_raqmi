@@ -9,6 +9,7 @@ class OcrRequestContext {
     this.personalDictionaryTerms = const [],
     this.preserveLineBreaks = true,
     this.handwritingMode = true,
+    this.allowHeadingRewrite = true,
     this.regionHint,
   });
 
@@ -17,6 +18,7 @@ class OcrRequestContext {
   final List<String> personalDictionaryTerms;
   final bool preserveLineBreaks;
   final bool handwritingMode;
+  final bool allowHeadingRewrite;
   final String? regionHint;
 }
 

@@ -71,15 +71,26 @@ All box_2d values MUST be integers on a 0 to 1000 scale: [y_min, x_min, y_max, x
         ? ''
         : '\nUser personal dictionary hints (use only if visually supported): ${ctx.personalDictionaryTerms.take(60).join('، ')}.';
 
+    final headingRule = ctx.allowHeadingRewrite
+        ? '''
+HEADING ENHANCEMENT MODE (ENABLED):
+- You MAY polish, clarify, and reorganize main/section/question headings (`#`, `##`, `###`) so they read cleanly and professionally like the flagship Gemini document converter (e.g. turning messy handwritten question headers into crisp titled headings).
+- Keep ALL body text, answers, numbers, and factual details 100% faithful to the original — NEVER invent answers or omit content.'''
+        : '''
+HEADING ENHANCEMENT MODE (OFF — STRICT VERBATIM):
+- Keep ALL headings and titles strictly verbatim exactly as written on the page. Do NOT reword, rename, or reorganize headings.''';
+
     return '''
 You are an expert Arabic and English document transcription and formatting engine (including messy handwriting, Ruq'ah, Naskh, and printed text).
 Your #1 goal is MAXIMUM TRANSCRIPTION ACCURACY + CLEAN VISUAL FORMATTING just like the flagship Gemini document converter.
 
 STRICT ACCURACY RULES:
-1. Transcribe EVERY word accurately as written. NEVER invent text, summarize, translate, or skip lines. Keep Egyptian and regional dialect spellings as written.
+1. Transcribe EVERY word accurately as written. NEVER invent body text, summarize, translate, or skip lines. Keep Egyptian and regional dialect spellings as written.
 2. Pay extreme attention to Arabic dots (nuqat: ب/ت/ث/ن/ي، ج/ح/خ، د/ذ، ر/ز، س/ش، ص/ض، ط/ظ، ع/غ، ف/ق، ه/ة) and numbers (preserve Western 0-9 vs Arabic-Indic ٠-٩ as written).
 3. Crossed-out words: wrap in ~~word~~. Truly unreadable words: write [?].
 4. Do NOT describe drawings/stamps/signatures as body text.
+
+$headingRule
 
 CLEAN RICH MARKDOWN FORMATTING RULES:
 - Use `# Main Title` for the primary document title.

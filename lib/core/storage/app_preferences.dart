@@ -16,6 +16,7 @@ class AppPreferencesData {
     this.fastMode = false,
     this.highAccuracyMode = false,
     this.preserveLineBreaks = true,
+    this.allowHeadingRewrite = true,
     this.cloudConsentAccepted = false,
     this.seenGeminiSetupPrompt = false,
     this.usageDateKey = '',
@@ -30,6 +31,7 @@ class AppPreferencesData {
   final bool fastMode;
   final bool highAccuracyMode;
   final bool preserveLineBreaks;
+  final bool allowHeadingRewrite;
   final bool cloudConsentAccepted;
   final bool seenGeminiSetupPrompt;
   final String usageDateKey;
@@ -52,6 +54,7 @@ class AppPreferencesData {
     bool? fastMode,
     bool? highAccuracyMode,
     bool? preserveLineBreaks,
+    bool? allowHeadingRewrite,
     bool? cloudConsentAccepted,
     bool? seenGeminiSetupPrompt,
     String? usageDateKey,
@@ -66,6 +69,7 @@ class AppPreferencesData {
       fastMode: fastMode ?? this.fastMode,
       highAccuracyMode: highAccuracyMode ?? this.highAccuracyMode,
       preserveLineBreaks: preserveLineBreaks ?? this.preserveLineBreaks,
+      allowHeadingRewrite: allowHeadingRewrite ?? this.allowHeadingRewrite,
       cloudConsentAccepted: cloudConsentAccepted ?? this.cloudConsentAccepted,
       seenGeminiSetupPrompt:
           seenGeminiSetupPrompt ?? this.seenGeminiSetupPrompt,
@@ -83,6 +87,7 @@ class AppPreferencesData {
         'fastMode': fastMode,
         'highAccuracyMode': highAccuracyMode,
         'preserveLineBreaks': preserveLineBreaks,
+        'allowHeadingRewrite': allowHeadingRewrite,
         'cloudConsentAccepted': cloudConsentAccepted,
         'seenGeminiSetupPrompt': seenGeminiSetupPrompt,
         'usageDateKey': usageDateKey,
@@ -130,6 +135,7 @@ class AppPreferencesData {
       fastMode: json['fastMode'] == true,
       highAccuracyMode: json['highAccuracyMode'] == true,
       preserveLineBreaks: json['preserveLineBreaks'] != false,
+      allowHeadingRewrite: json['allowHeadingRewrite'] != false,
       cloudConsentAccepted: json['cloudConsentAccepted'] == true,
       seenGeminiSetupPrompt: json['seenGeminiSetupPrompt'] == true,
       usageDateKey: (json['usageDateKey'] as String?) ?? '',

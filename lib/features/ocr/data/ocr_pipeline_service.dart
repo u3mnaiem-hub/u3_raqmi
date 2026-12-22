@@ -79,8 +79,10 @@ class OcrPipelineService {
     checkCancel();
 
     final langKey = context.expectedLanguages.join('+');
-    final engineKey =
-        highAccuracyMode ? 'gemini+vision:$langKey' : 'gemini_rich:$langKey';
+    final modeTag = context.allowHeadingRewrite ? 'rw' : 'vb';
+    final engineKey = highAccuracyMode
+        ? 'gemini+vision:$langKey:$modeTag'
+        : 'gemini_rich:$langKey:$modeTag';
 
     final cached = await database.readCachedLayout(prepared.imageHash, engineKey);
     if (cached != null) {
@@ -103,6 +105,7 @@ class OcrPipelineService {
       ],
       preserveLineBreaks: context.preserveLineBreaks,
       handwritingMode: context.handwritingMode,
+      allowHeadingRewrite: context.allowHeadingRewrite,
     );
 
     try {

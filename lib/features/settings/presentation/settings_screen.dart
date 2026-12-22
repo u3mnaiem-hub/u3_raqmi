@@ -65,6 +65,10 @@ final highAccuracyModeProvider = Provider<bool>(
 final preserveLineBreaksProvider = Provider<bool>(
   (ref) => ref.watch(appPreferencesProvider).preserveLineBreaks,
 );
+
+final allowHeadingRewriteProvider = Provider<bool>(
+  (ref) => ref.watch(appPreferencesProvider).allowHeadingRewrite,
+);
 final exportFormattingProvider = Provider<ExportFormattingOptions>(
   (ref) => ref.watch(appPreferencesProvider).formatting,
 );
@@ -783,6 +787,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) =>
                         notifier.update(prefs.copyWith(preserveLineBreaks: v)),
                   ),
+                  SwitchListTile(
+                    title: Text(
+                      isAr
+                          ? 'تحسين وإعادة صياغة العناوين (Gemini)'
+                          : 'Enhance & Rewrite Headings (Gemini)',
+                    ),
+                    subtitle: Text(
+                      isAr
+                          ? 'يسمح لـ Gemini بتوضيح وتنظيم العناوين مثل التطبيق المباشر؛ أغلقه للنقل الحرفي الكامل.'
+                          : 'Lets Gemini polish and organize headings like the Gemini app; turn off for strict verbatim headings.',
+                    ),
+                    value: prefs.allowHeadingRewrite,
+                    onChanged: (v) =>
+                        notifier.update(prefs.copyWith(allowHeadingRewrite: v)),
+                  ),
                 ],
               ),
             ),
@@ -1012,6 +1031,70 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         onSelectionChanged: (s) =>
                             updateFmt(fmt.copyWith(smartReflowLayout: s.first)),
                       ),
+                    ),
+                  ),
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isAr ? 'قالب شكل الصفحة (Templates)' : 'Document Template',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: DocumentTemplate.values.map((tpl) {
+                            final selected = fmt.template == tpl;
+                            return ChoiceChip(
+                              label: Text(tpl.label(isAr: isAr)),
+                              selected: selected,
+                              onSelected: (_) =>
+                                  updateFmt(fmt.applyTemplate(tpl)),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          fmt.template.shortDescription(isAr: isAr),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'حجم الخط الأساسي: ${fmt.bodyFontSizePt.toStringAsFixed(1)} pt'
+                          : 'Body Font Size: ${fmt.bodyFontSizePt.toStringAsFixed(1)} pt',
+                    ),
+                    subtitle: Slider(
+                      value: fmt.bodyFontSizePt.clamp(8.5, 18.0),
+                      min: 8.5,
+                      max: 18.0,
+                      divisions: 19,
+                      label: '${fmt.bodyFontSizePt.toStringAsFixed(1)} pt',
+                      onChanged: (v) =>
+                          updateFmt(fmt.copyWith(bodyFontSizePt: v)),
+                    ),
+                  ),
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'تباعد الأسطر (Line Spacing): ${fmt.lineSpacing.toStringAsFixed(2)}'
+                          : 'Line Spacing: ${fmt.lineSpacing.toStringAsFixed(2)}',
+                    ),
+                    subtitle: Slider(
+                      value: fmt.lineSpacing.clamp(1.0, 2.2),
+                      min: 1.0,
+                      max: 2.2,
+                      divisions: 12,
+                      label: fmt.lineSpacing.toStringAsFixed(2),
+                      onChanged: (v) =>
+                          updateFmt(fmt.copyWith(lineSpacing: v)),
                     ),
                   ),
                   ListTile(

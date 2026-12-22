@@ -137,6 +137,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       final keyStorage = SecureKeyStorage();
       final highAcc = ref.read(highAccuracyModeProvider);
       final preserveBreaks = ref.read(preserveLineBreaksProvider);
+      final allowHeadingRewrite = ref.read(allowHeadingRewriteProvider);
       final pipeline = OcrPipelineService(
         primaryEngine: GeminiOcrEngine(keyStorage: keyStorage),
         visionVerifier: CloudVisionVerifier(keyStorage: keyStorage),
@@ -163,6 +164,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
               expectedLanguages: const ['ar', 'en'],
               preserveLineBreaks: preserveBreaks,
               handwritingMode: true,
+              allowHeadingRewrite: allowHeadingRewrite,
             ),
             highAccuracyMode: highAcc,
           );

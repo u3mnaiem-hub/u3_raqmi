@@ -291,6 +291,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       final fastMode = ref.read(fastModeProvider);
       final highAcc = ref.read(highAccuracyModeProvider);
       final preserveBreaks = ref.read(preserveLineBreaksProvider);
+      final allowHeadingRewrite = ref.read(allowHeadingRewriteProvider);
 
       final pipeline = OcrPipelineService(
         primaryEngine: geminiEngine,
@@ -339,6 +340,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
               personalDictionaryTerms: dictTerms,
               preserveLineBreaks: preserveBreaks,
               handwritingMode: true,
+              allowHeadingRewrite: allowHeadingRewrite,
             ),
           );
 
@@ -406,6 +408,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
               expectedLanguages: _expectedLanguages,
               preserveLineBreaks: preserveBreaks,
               handwritingMode: true,
+              allowHeadingRewrite: allowHeadingRewrite,
             ),
             highAccuracyMode: highAcc,
             fastMode: fastMode,

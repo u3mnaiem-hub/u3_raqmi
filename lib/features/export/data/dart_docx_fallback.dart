@@ -893,11 +893,19 @@ class DartDocxFallback {
           continue;
         }
 
+        final tpl = fmt.template;
         final isRtl = block.direction == 'rtl';
         final isHeading = block.type == BlockType.heading;
+        final isTitle =
+            isHeading && block.fontSizeClass == FontSizeClass.title;
         final isCallout = block.type == BlockType.annotation;
         final isListItem = block.type == BlockType.listItem;
-        final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
+        final useTitleBanner = isTitle && tpl.useTitleBanner;
+        final styleHeading =
+            isHeading && fmt.styleHeadingsColorUnderline && !useTitleBanner;
+        final baseHalfPt = (fmt.bodyFontSizePt.clamp(8.5, 18.0) * 2).round();
+        final lineTwips =
+            (fmt.lineSpacing.clamp(1.0, 2.2) * 240).round();
 
         final lineTexts = (smartReflow || !options.preserveLineBreaks)
             ? [_joinLinesCleanly(block.lines)]
@@ -926,10 +934,11 @@ class DartDocxFallback {
         }
 
         final fontSizeHalfPt = switch (block.fontSizeClass) {
-          FontSizeClass.title => 36,
-          FontSizeClass.large => 30,
-          FontSizeClass.small => 20,
-          FontSizeClass.normal => isHeading ? 26 : 24,
+          FontSizeClass.title => (baseHalfPt * 1.55).round(),
+          FontSizeClass.large => (baseHalfPt * 1.32).round(),
+          FontSizeClass.small => (baseHalfPt * 0.86).round(),
+          FontSizeClass.normal =>
+            isHeading ? (baseHalfPt * 1.18).round() : baseHalfPt,
         };
 
         final String? headingColor = !styleHeading
@@ -986,20 +995,30 @@ class DartDocxFallback {
           if (isListItem) {
             body.write('<w:ind w:start="360"/>');
           }
-          if (isCallout) {
+          if (useTitleBanner) {
             body.write(
-              '<w:shd w:val="clear" w:color="auto" w:fill="EFF6FF"/>'
-              '<w:pBdr><w:right w:val="single" w:sz="24" w:space="8" w:color="0EA5E9"/></w:pBdr>'
+              '<w:shd w:val="clear" w:color="auto" w:fill="${fmt.headingColorHex}"/>'
+              '<w:pBdr>'
+              '<w:top w:val="single" w:sz="12" w:space="6" w:color="${fmt.headingColorHex}"/>'
+              '<w:left w:val="single" w:sz="12" w:space="10" w:color="${fmt.headingColorHex}"/>'
+              '<w:bottom w:val="single" w:sz="12" w:space="6" w:color="${fmt.headingColorHex}"/>'
+              '<w:right w:val="single" w:sz="12" w:space="10" w:color="${fmt.headingColorHex}"/>'
+              '</w:pBdr>',
+            );
+          } else if (isCallout && tpl.showCalloutBox) {
+            body.write(
+              '<w:shd w:val="clear" w:color="auto" w:fill="${tpl.calloutBgHex}"/>'
+              '<w:pBdr><w:right w:val="single" w:sz="24" w:space="8" w:color="${tpl.calloutBarHex}"/></w:pBdr>'
               '<w:ind w:start="240" w:end="240"/>',
             );
           } else if (styleHeading) {
-            final borderSz = block.fontSizeClass == FontSizeClass.title ? 12 : 6;
+            final borderSz = isTitle ? 12 : 6;
             body.write(
               '<w:pBdr><w:bottom w:val="single" w:sz="$borderSz" w:space="4" w:color="${headingColor ?? '0EA5E9'}"/></w:pBdr>',
             );
           }
           body.write(
-            '<w:spacing w:before="${((isHeading ? 12.0 : block.spaceBeforePt) * 20).round()}" w:after="${((isHeading ? 8.0 : block.spaceAfterPt) * 20).round()}"/>',
+            '<w:spacing w:before="${((isHeading ? 12.0 : block.spaceBeforePt) * 20).round()}" w:after="${((isHeading ? 8.0 : block.spaceAfterPt) * 20).round()}" w:line="$lineTwips" w:lineRule="auto"/>',
           );
           body.write('</w:pPr>');
           body.write(
@@ -1011,7 +1030,9 @@ class DartDocxFallback {
               isBold: isHeading,
               isStrike: hasStrike,
               isUnderline: styleHeading,
-              hexColor: headingColor ?? (isCallout ? '0F4C5C' : null),
+              hexColor: useTitleBanner
+                  ? 'FFFFFF'
+                  : (headingColor ?? (isCallout && tpl.showCalloutBox ? '0F4C5C' : null)),
             ),
           );
           body.write('</w:p>');
@@ -1170,8 +1191,12 @@ class DartDocxFallback {
       final row = grid[rIdx];
       final isHeaderRow = rIdx == 0;
       final cellFill = isHeaderRow
-          ? 'E6F2F5'
+          ? options.formatting.template.tableHeaderBgHex
           : (rIdx.isOdd ? 'FFFFFF' : 'F8FAFC');
+      final tableFontHalfPt =
+          (options.formatting.bodyFontSizePt.clamp(8.5, 18.0) * 2 - 2)
+              .round()
+              .clamp(14, 30);
       sb.write('<w:tr>');
       for (final cellText in row) {
         sb.write(
@@ -1184,10 +1209,10 @@ class DartDocxFallback {
             cellText,
             table.columnDirection,
             options,
-            22,
+            tableFontHalfPt,
             isBold: isHeaderRow,
             isStrike: false,
-            hexColor: isHeaderRow ? '0F4C5C' : null,
+            hexColor: isHeaderRow ? options.formatting.headingColorHex : null,
           ),
         );
         sb.write('</w:p></w:tc>');

@@ -14,6 +14,97 @@ enum HorizontalSlot { left, center, right }
 
 enum CustomLogoPlacement { none, topRight, topCenter, topLeft, watermark }
 
+/// Built-in visual export templates applied to PDF & DOCX outputs.
+enum DocumentTemplate {
+  smartReport,
+  geminiBanner,
+  classicFormal,
+  academicNotes,
+  compactPrint,
+  originalFast,
+}
+
+extension DocumentTemplateDetails on DocumentTemplate {
+  String label({required bool isAr}) => switch (this) {
+        DocumentTemplate.smartReport =>
+          isAr ? 'تقرير ذكي (الحالي)' : 'Smart Report',
+        DocumentTemplate.geminiBanner =>
+          isAr ? 'تصميم Gemini (شريط علوي)' : 'Gemini Banner',
+        DocumentTemplate.classicFormal =>
+          isAr ? 'كلاسيكي رسمي' : 'Classic Formal',
+        DocumentTemplate.academicNotes =>
+          isAr ? 'أكاديمي / مذكرات' : 'Academic Notes',
+        DocumentTemplate.compactPrint =>
+          isAr ? 'عصري مدمج' : 'Compact Print',
+        DocumentTemplate.originalFast =>
+          isAr ? 'مطابق للأصل (سريع)' : 'Original (Fast)',
+      };
+
+  String shortDescription({required bool isAr}) => switch (this) {
+        DocumentTemplate.smartReport => isAr
+            ? 'عناوين ملونة وتحتها خط + شريط أزرق للملاحظات'
+            : 'Colored underlined headings + blue callout bar',
+        DocumentTemplate.geminiBanner => isAr
+            ? 'شريط أزرق علوي للعنوان الرئيسي + بطاقات أنيقة'
+            : 'Blue top banner for main title + styled cards',
+        DocumentTemplate.classicFormal => isAr
+            ? 'أبيض وأسود رسمي بدون أشرطة أو ألوان + إطار'
+            : 'Formal B&W with subtle page border',
+        DocumentTemplate.academicNotes => isAr
+            ? 'تباعد مريح للقراءة + صناديق مميزة للملاحظات'
+            : 'Comfortable spacing + highlighted note boxes',
+        DocumentTemplate.compactPrint => isAr
+            ? 'خط أصغر وهوامش أضيق لتقليل عدد الصفحات'
+            : 'Tighter margins & smaller text for printing',
+        DocumentTemplate.originalFast => isAr
+            ? 'يحافظ على الترتيب الأصلي بأقصى سرعة تحويل'
+            : 'Original line order with fastest export speed',
+      };
+
+  bool get useTitleBanner => this == DocumentTemplate.geminiBanner;
+
+  bool get showCalloutBox =>
+      this != DocumentTemplate.classicFormal &&
+      this != DocumentTemplate.originalFast;
+
+  String get bannerBgHex => switch (this) {
+        DocumentTemplate.geminiBanner => '0F4C5C',
+        _ => '0F4C5C',
+      };
+
+  String get calloutBgHex => switch (this) {
+        DocumentTemplate.academicNotes => 'ECFDF5',
+        DocumentTemplate.geminiBanner => 'EFF6FF',
+        DocumentTemplate.compactPrint => 'F8FAFC',
+        _ => 'EFF6FF',
+      };
+
+  String get calloutBarHex => switch (this) {
+        DocumentTemplate.academicNotes => '059669',
+        DocumentTemplate.geminiBanner => '1D4ED8',
+        DocumentTemplate.compactPrint => '64748B',
+        _ => '0EA5E9',
+      };
+
+  String get defaultHeadingColorHex => switch (this) {
+        DocumentTemplate.geminiBanner => '1D4ED8',
+        DocumentTemplate.classicFormal => '1F2937',
+        DocumentTemplate.academicNotes => '047857',
+        DocumentTemplate.compactPrint => '1F2937',
+        DocumentTemplate.originalFast => '1F2937',
+        DocumentTemplate.smartReport => '0F4C5C',
+      };
+
+  String get tableHeaderBgHex => switch (this) {
+        DocumentTemplate.geminiBanner => 'DBEAFE',
+        DocumentTemplate.classicFormal => 'F1F5F9',
+        DocumentTemplate.academicNotes => 'D1FAE5',
+        DocumentTemplate.compactPrint => 'F1F5F9',
+        DocumentTemplate.originalFast => 'F8FAFC',
+        DocumentTemplate.smartReport => 'E6F2F5',
+      };
+}
+
 extension PaperSizeDimensions on PaperSizeOption {
   /// Returns `(widthMm, heightMm)` in portrait orientation.
   (double, double) get portraitMm => switch (this) {
@@ -34,6 +125,9 @@ extension PaperSizeDimensions on PaperSizeOption {
 class ExportFormattingOptions {
   const ExportFormattingOptions({
     this.smartReflowLayout = true,
+    this.template = DocumentTemplate.smartReport,
+    this.bodyFontSizePt = 11.0,
+    this.lineSpacing = 1.3,
     this.paperSize = PaperSizeOption.a4,
     this.orientation = PageOrientationOption.portrait,
     this.marginMm = 16.0,
@@ -96,6 +190,9 @@ class ExportFormattingOptions {
   ];
 
   final bool smartReflowLayout;
+  final DocumentTemplate template;
+  final double bodyFontSizePt;
+  final double lineSpacing;
   final PaperSizeOption paperSize;
   final PageOrientationOption orientation;
   final double marginMm;
@@ -430,8 +527,78 @@ class ExportFormattingOptions {
     );
   }
 
+  ExportFormattingOptions applyTemplate(DocumentTemplate newTemplate) {
+    return switch (newTemplate) {
+      DocumentTemplate.smartReport => copyWith(
+          template: newTemplate,
+          smartReflowLayout: true,
+          styleHeadingsColorUnderline: true,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 11.0,
+          lineSpacing: 1.3,
+          marginMm: 16.0,
+          addPageBorder: false,
+        ),
+      DocumentTemplate.geminiBanner => copyWith(
+          template: newTemplate,
+          smartReflowLayout: true,
+          styleHeadingsColorUnderline: true,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 11.5,
+          lineSpacing: 1.35,
+          marginMm: 16.0,
+          addPageBorder: false,
+        ),
+      DocumentTemplate.classicFormal => copyWith(
+          template: newTemplate,
+          smartReflowLayout: true,
+          styleHeadingsColorUnderline: false,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 11.5,
+          lineSpacing: 1.4,
+          marginMm: 18.0,
+          addPageBorder: true,
+          pageBorderColorHex: '1F2937',
+          autoNumberPages: true,
+        ),
+      DocumentTemplate.academicNotes => copyWith(
+          template: newTemplate,
+          smartReflowLayout: true,
+          styleHeadingsColorUnderline: true,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 11.5,
+          lineSpacing: 1.5,
+          marginMm: 17.0,
+          addPageBorder: false,
+        ),
+      DocumentTemplate.compactPrint => copyWith(
+          template: newTemplate,
+          smartReflowLayout: true,
+          styleHeadingsColorUnderline: false,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 9.5,
+          lineSpacing: 1.15,
+          marginMm: 10.0,
+          addPageBorder: false,
+        ),
+      DocumentTemplate.originalFast => copyWith(
+          template: newTemplate,
+          smartReflowLayout: false,
+          styleHeadingsColorUnderline: false,
+          headingColorHex: newTemplate.defaultHeadingColorHex,
+          bodyFontSizePt: 11.0,
+          lineSpacing: 1.2,
+          marginMm: 14.0,
+          addPageBorder: false,
+        ),
+    };
+  }
+
   ExportFormattingOptions copyWith({
     bool? smartReflowLayout,
+    DocumentTemplate? template,
+    double? bodyFontSizePt,
+    double? lineSpacing,
     PaperSizeOption? paperSize,
     PageOrientationOption? orientation,
     double? marginMm,
@@ -475,6 +642,9 @@ class ExportFormattingOptions {
   }) {
     return ExportFormattingOptions(
       smartReflowLayout: smartReflowLayout ?? this.smartReflowLayout,
+      template: template ?? this.template,
+      bodyFontSizePt: bodyFontSizePt ?? this.bodyFontSizePt,
+      lineSpacing: lineSpacing ?? this.lineSpacing,
       paperSize: paperSize ?? this.paperSize,
       orientation: orientation ?? this.orientation,
       marginMm: marginMm ?? this.marginMm,
@@ -525,6 +695,9 @@ class ExportFormattingOptions {
 
   Map<String, dynamic> toJson() => {
         'smartReflowLayout': smartReflowLayout,
+        'template': template.name,
+        'bodyFontSizePt': bodyFontSizePt,
+        'lineSpacing': lineSpacing,
         'paperSize': paperSize.name,
         'orientation': orientation.name,
         'marginMm': marginMm,
@@ -571,6 +744,14 @@ class ExportFormattingOptions {
   factory ExportFormattingOptions.fromJson(Map<String, dynamic> json) {
     return ExportFormattingOptions(
       smartReflowLayout: json['smartReflowLayout'] != false,
+      template: DocumentTemplate.values.firstWhere(
+        (e) => e.name == json['template'],
+        orElse: () => DocumentTemplate.smartReport,
+      ),
+      bodyFontSizePt:
+          ((json['bodyFontSizePt'] as num?)?.toDouble() ?? 11.0).clamp(8.5, 18.0),
+      lineSpacing:
+          ((json['lineSpacing'] as num?)?.toDouble() ?? 1.3).clamp(1.0, 2.2),
       paperSize: PaperSizeOption.values.firstWhere(
         (e) => e.name == json['paperSize'],
         orElse: () => PaperSizeOption.a4,
