@@ -45,6 +45,7 @@ class ExportService {
     final pdfSvc = PdfExportService();
     Uint8List? watermarkPng;
     Uint8List? headerLogoPng;
+    Uint8List? footerQrPng;
 
     if (fmt.customLogoPath.isNotEmpty && File(fmt.customLogoPath).existsSync()) {
       if (fmt.customLogoPlacement == CustomLogoPlacement.watermark) {
@@ -55,6 +56,9 @@ class ExportService {
     }
     if (watermarkPng == null && fmt.watermarkText.trim().isNotEmpty) {
       watermarkPng = await pdfSvc.renderDiagonalWatermarkPng(fmt.watermarkText);
+    }
+    if (fmt.hasFooterQrCode) {
+      footerQrPng = await pdfSvc.renderQrCodePng(fmt.customFooterWebsite);
     }
 
     Uint8List bytes;
@@ -73,6 +77,7 @@ class ExportService {
           options: options,
           watermarkPngBytes: watermarkPng,
           headerLogoPngBytes: headerLogoPng,
+          footerQrPngBytes: footerQrPng,
         );
       }
     } else {
@@ -83,6 +88,7 @@ class ExportService {
         options: options,
         watermarkPngBytes: watermarkPng,
         headerLogoPngBytes: headerLogoPng,
+        footerQrPngBytes: footerQrPng,
       );
     }
 

@@ -83,6 +83,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _backendUrlCtrl = TextEditingController();
   final _headerTextCtrl = TextEditingController();
   final _watermarkCtrl = TextEditingController();
+  final _footerWebsiteCtrl = TextEditingController();
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
   bool _testingKey = false;
@@ -95,6 +96,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final fmt = ref.read(exportFormattingProvider);
     _headerTextCtrl.text = fmt.headerText;
     _watermarkCtrl.text = fmt.watermarkText;
+    _footerWebsiteCtrl.text = fmt.customFooterWebsite;
     _load();
   }
 
@@ -180,6 +182,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _backendUrlCtrl.dispose();
     _headerTextCtrl.dispose();
     _watermarkCtrl.dispose();
+    _footerWebsiteCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
   }
@@ -318,6 +321,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     final fav = prefs.favoriteFormatting!;
                                     _headerTextCtrl.text = fav.headerText;
                                     _watermarkCtrl.text = fav.watermarkText;
+                                    _footerWebsiteCtrl.text =
+                                        fav.customFooterWebsite;
                                     await notifier.update(
                                       prefs.copyWith(formatting: fav),
                                     );
@@ -860,6 +865,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       onChanged: (s) =>
                           updateFmt(fmt.copyWith(dateTimeAlignment: s)),
                     ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                    child: TextField(
+                      controller: _footerWebsiteCtrl,
+                      keyboardType: TextInputType.url,
+                      onChanged: (v) =>
+                          updateFmt(fmt.copyWith(customFooterWebsite: v)),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.language_outlined),
+                        labelText: isAr
+                            ? 'موقع إلكتروني في منتصف تذييل الصفحة (اختياري)'
+                            : 'Website URL in center footer (optional)',
+                        hintText: 'https://example.com',
+                      ),
+                    ),
+                  ),
+                  SwitchListTile(
+                    title: Text(
+                      isAr
+                          ? 'إضافة QR Code للموقع في منتصف تذييل الصفحة'
+                          : 'Include QR Code in center footer',
+                      style: const TextStyle(fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      isAr
+                          ? 'يتم تكبير الهامش السفلي وتذييل الصفحة تلقائياً ليناسب حجم الـ QR Code'
+                          : 'Auto-expands bottom margin & footer height to fit the QR code',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    value: fmt.includeFooterQrCode,
+                    onChanged: (v) =>
+                        updateFmt(fmt.copyWith(includeFooterQrCode: v)),
+                  ),
                 ],
               ),
             ),

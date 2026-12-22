@@ -55,6 +55,8 @@ class ExportFormattingOptions {
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
     this.includeDateTimeFooter = false,
+    this.customFooterWebsite = '',
+    this.includeFooterQrCode = false,
   });
 
   static const List<String> supportedArabicFonts = [
@@ -98,6 +100,33 @@ class ExportFormattingOptions {
   final ParagraphListStyle paragraphListStyle;
   final bool addPageBorder;
   final bool includeDateTimeFooter;
+  final String customFooterWebsite;
+  final bool includeFooterQrCode;
+
+  bool get hasCustomFooterWebsite => customFooterWebsite.trim().isNotEmpty;
+  bool get hasFooterQrCode => includeFooterQrCode && hasCustomFooterWebsite;
+
+  /// Automatically expands footer height when a website URL or QR code is enabled.
+  double get effectiveFooterHeightMm {
+    if (hasFooterQrCode) {
+      return footerHeightMm < 24.0 ? 24.0 : footerHeightMm;
+    }
+    if (hasCustomFooterWebsite) {
+      return footerHeightMm < 14.0 ? 14.0 : footerHeightMm;
+    }
+    return footerHeightMm;
+  }
+
+  /// Automatically expands bottom margin so page body never overlaps the QR footer.
+  double get effectiveBottomMarginMm {
+    if (hasFooterQrCode) {
+      return marginMm < 28.0 ? 28.0 : marginMm;
+    }
+    if (hasCustomFooterWebsite) {
+      return marginMm < 18.0 ? 18.0 : marginMm;
+    }
+    return marginMm;
+  }
 
   /// Mandatory footer text required on EVERY exported page (cannot be disabled).
   static const String mandatoryFooterText = 'U3 Degitizer';
@@ -130,6 +159,8 @@ class ExportFormattingOptions {
     ParagraphListStyle? paragraphListStyle,
     bool? addPageBorder,
     bool? includeDateTimeFooter,
+    String? customFooterWebsite,
+    bool? includeFooterQrCode,
   }) {
     return ExportFormattingOptions(
       smartReflowLayout: smartReflowLayout ?? this.smartReflowLayout,
@@ -156,6 +187,8 @@ class ExportFormattingOptions {
       addPageBorder: addPageBorder ?? this.addPageBorder,
       includeDateTimeFooter:
           includeDateTimeFooter ?? this.includeDateTimeFooter,
+      customFooterWebsite: customFooterWebsite ?? this.customFooterWebsite,
+      includeFooterQrCode: includeFooterQrCode ?? this.includeFooterQrCode,
     );
   }
 
@@ -182,6 +215,8 @@ class ExportFormattingOptions {
         'paragraphListStyle': paragraphListStyle.name,
         'addPageBorder': addPageBorder,
         'includeDateTimeFooter': includeDateTimeFooter,
+        'customFooterWebsite': customFooterWebsite,
+        'includeFooterQrCode': includeFooterQrCode,
         'mandatoryFooterText': mandatoryFooterText,
       };
 
@@ -233,6 +268,8 @@ class ExportFormattingOptions {
       ),
       addPageBorder: json['addPageBorder'] == true,
       includeDateTimeFooter: json['includeDateTimeFooter'] == true,
+      customFooterWebsite: (json['customFooterWebsite'] as String?) ?? '',
+      includeFooterQrCode: json['includeFooterQrCode'] == true,
     );
   }
 }

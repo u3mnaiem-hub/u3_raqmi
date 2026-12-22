@@ -53,7 +53,8 @@ class PdfExportService {
       hMm * PdfPageFormat.mm,
     );
     final marginPt = fmt.marginMm * PdfPageFormat.mm;
-    final footerHeightPt = fmt.footerHeightMm * PdfPageFormat.mm;
+    final bottomMarginPt = fmt.effectiveBottomMarginMm * PdfPageFormat.mm;
+    final footerHeightPt = fmt.effectiveFooterHeightMm * PdfPageFormat.mm;
     final hasHeader =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
     final hasLogoFile = fmt.customLogoPath.isNotEmpty &&
@@ -166,8 +167,42 @@ class PdfExportService {
         color: _footerGrey,
       );
 
+      final centerText = slotText(HorizontalSlot.center);
+      final website = fmt.customFooterWebsite.trim();
+      final centerChildren = <pw.Widget>[];
+      if (fmt.hasFooterQrCode) {
+        centerChildren.add(
+          pw.BarcodeWidget(
+            barcode: pw.Barcode.qrCode(),
+            data: website,
+            width: 42,
+            height: 42,
+            drawText: false,
+          ),
+        );
+        centerChildren.add(pw.SizedBox(height: 2));
+      }
+      if (fmt.hasCustomFooterWebsite) {
+        centerChildren.add(
+          pw.Text(
+            website,
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(
+              font: regularFont,
+              fontSize: 7.5,
+              color: const PdfColor.fromInt(0xFF1D4ED8),
+            ),
+          ),
+        );
+      }
+      if (centerText.isNotEmpty) {
+        centerChildren.add(
+          pw.Text(centerText, textAlign: pw.TextAlign.center, style: style),
+        );
+      }
+
       return pw.Container(
-        height: footerHeightPt,
+        constraints: pw.BoxConstraints(minHeight: footerHeightPt),
         padding: const pw.EdgeInsets.only(top: 4),
         decoration: const pw.BoxDecoration(
           border: pw.Border(
@@ -175,6 +210,7 @@ class PdfExportService {
           ),
         ),
         child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
             pw.Expanded(
               child: pw.Align(
@@ -183,9 +219,11 @@ class PdfExportService {
               ),
             ),
             pw.Expanded(
-              child: pw.Align(
-                alignment: pw.Alignment.center,
-                child: pw.Text(slotText(HorizontalSlot.center), style: style),
+              flex: fmt.hasCustomFooterWebsite ? 2 : 1,
+              child: pw.Column(
+                mainAxisSize: pw.MainAxisSize.min,
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: centerChildren,
               ),
             ),
             pw.Expanded(
@@ -357,7 +395,12 @@ class PdfExportService {
           pw.MultiPage(
             pageTheme: pw.PageTheme(
               pageFormat: pageFormat,
-              margin: pw.EdgeInsets.all(marginPt),
+              margin: pw.EdgeInsets.fromLTRB(
+                marginPt,
+                marginPt,
+                marginPt,
+                bottomMarginPt,
+              ),
               theme: theme,
               buildBackground: (fmt.addPageBorder || wmWidget != null)
                   ? (_) => pw.FullPage(
@@ -775,6 +818,37 @@ class PdfExportService {
       }
       if (rawPng == null) return null;
       return compute(_makeWatermarkTransparentIsolate, rawPng);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Renders a crisp black-on-white QR Code PNG for embedding in Word (.docx) footers.
+  Future<Uint8List?> renderQrCodePng(String data) async {
+    final clean = data.trim();
+    if (clean.isEmpty) return null;
+    try {
+      final pdf = pw.Document();
+      pdf.addPage(
+        pw.Page(
+          pageFormat: const PdfPageFormat(140, 140),
+          margin: const pw.EdgeInsets.all(6),
+          build: (_) => pw.Center(
+            child: pw.BarcodeWidget(
+              barcode: pw.Barcode.qrCode(),
+              data: clean,
+              width: 128,
+              height: 128,
+              drawText: false,
+            ),
+          ),
+        ),
+      );
+      final pdfBytes = await pdf.save();
+      await for (final raster in Printing.raster(pdfBytes, dpi: 180)) {
+        return await raster.toPng();
+      }
+      return null;
     } catch (_) {
       return null;
     }

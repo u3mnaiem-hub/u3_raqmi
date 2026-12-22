@@ -69,6 +69,7 @@ class DartDocxFallback {
     required ExportOptions options,
     Uint8List? watermarkPngBytes,
     Uint8List? headerLogoPngBytes,
+    Uint8List? footerQrPngBytes,
   }) {
     final archive = Archive();
     final fmt = options.formatting;
@@ -91,6 +92,9 @@ class DartDocxFallback {
     final hasWatermarkPng = hasWatermark &&
         watermarkPngBytes != null &&
         watermarkPngBytes.isNotEmpty;
+    final hasFooterQr = fmt.hasFooterQrCode &&
+        footerQrPngBytes != null &&
+        footerQrPngBytes.isNotEmpty;
     final hasHeaderPart = hasHeaderText || hasWatermark || hasHeaderLogo;
 
     final mediaFiles = <String, Uint8List>{};
@@ -110,8 +114,10 @@ class DartDocxFallback {
         '[Content_Types].xml',
         _buildContentTypesXml(
           hasHeader: hasHeaderPart,
-          hasPngMedia:
-              mediaFiles.isNotEmpty || hasWatermarkPng || hasHeaderLogo,
+          hasPngMedia: mediaFiles.isNotEmpty ||
+              hasWatermarkPng ||
+              hasHeaderLogo ||
+              hasFooterQr,
         ),
       ),
     );
@@ -125,12 +131,28 @@ class DartDocxFallback {
         ),
       ),
     );
+    if (hasFooterQr) {
+      archive.addFile(
+        ArchiveFile(
+          'word/media/footer_qr.png',
+          footerQrPngBytes.length,
+          footerQrPngBytes,
+        ),
+      );
+      archive.addFile(
+        _xmlFile(
+          'word/_rels/footer1.xml.rels',
+          _buildHeaderRelsXml({'rIdFooterQr': 'media/footer_qr.png'}),
+        ),
+      );
+    }
     archive.addFile(
       _xmlFile(
         'word/footer1.xml',
         _buildFooterXml(
           options: options,
           includeAutoPageNumber: fmt.autoNumberPages && !hasExistingPageNumbers,
+          hasFooterQr: hasFooterQr,
         ),
       ),
     );
@@ -308,16 +330,17 @@ class DartDocxFallback {
   String _buildFooterXml({
     required ExportOptions options,
     required bool includeAutoPageNumber,
+    bool hasFooterQr = false,
   }) {
     final fmt = options.formatting;
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final font = _esc(options.arabicFontFamily);
 
-    String makeTextRun(String txt) =>
+    String makeTextRun(String txt, {String color = '666666', int sz = 16}) =>
         '<w:r><w:rPr>'
         '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
-        '<w:color w:val="666666"/>'
-        '<w:sz w:val="16"/><w:szCs w:val="16"/>'
+        '<w:color w:val="$color"/>'
+        '<w:sz w:val="$sz"/><w:szCs w:val="$sz"/>'
         '</w:rPr>'
         '<w:t xml:space="preserve">${_esc(txt)}</w:t></w:r>';
 
@@ -337,12 +360,48 @@ class DartDocxFallback {
     }
 
     final leftXml = buildSlotXml(HorizontalSlot.left);
-    final centerXml = buildSlotXml(HorizontalSlot.center);
+    final centerTextXml = buildSlotXml(HorizontalSlot.center);
     final rightXml = buildSlotXml(HorizontalSlot.right);
 
-    // 3-column borderless table so Left / Center / Right footer elements sit cleanly on one line
+    final centerParagraphs = StringBuffer();
+    if (hasFooterQr) {
+      final qrSizeEmu = 15 * _emuPerMm; // 15mm x 15mm crisp QR
+      centerParagraphs.write('''
+        <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="40"/></w:pPr><w:r><w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0">
+            <wp:extent cx="$qrSizeEmu" cy="$qrSizeEmu"/>
+            <wp:docPr id="905" name="FooterQrCode"/>
+            <a:graphic>
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic>
+                  <pic:nvPicPr><pic:cNvPr id="905" name="footer_qr.png"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:blipFill><a:blip r:embed="rIdFooterQr"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                  <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$qrSizeEmu" cy="$qrSizeEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing></w:r></w:p>''');
+    }
+    if (fmt.hasCustomFooterWebsite) {
+      centerParagraphs.write(
+        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+        '${makeTextRun(fmt.customFooterWebsite.trim(), color: '1D4ED8', sz: 14)}'
+        '</w:p>',
+      );
+    }
+    if (centerTextXml.isNotEmpty || centerParagraphs.isEmpty) {
+      centerParagraphs.write(
+        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>$centerTextXml</w:p>',
+      );
+    }
+
+    final sideW = fmt.hasCustomFooterWebsite ? 1400 : 1667;
+    final centerW = fmt.hasCustomFooterWebsite ? 2200 : 1666;
+
+    // 3-column borderless table: Left | Dedicated Center (Website + QR) | Right
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:tbl>
     <w:tblPr>
       <w:tblW w:w="5000" w:type="pct"/>
@@ -352,9 +411,9 @@ class DartDocxFallback {
       </w:tblBorders>
     </w:tblPr>
     <w:tr>
-      <w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/></w:pPr>$leftXml</w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1666" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr>$centerXml</w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr>$rightXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/></w:pPr>$leftXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr>$centerParagraphs</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="pct"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr>$rightXml</w:p></w:tc>
     </w:tr>
   </w:tbl>
 </w:ftr>''';
@@ -554,8 +613,13 @@ class DartDocxFallback {
 
     final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
     final footerTwips =
-        (fmt.footerHeightMm * _mmToTwips).round().clamp(280, 1800);
-    final bottomTwips = math.max(marginTwips, footerTwips + 360);
+        (fmt.effectiveFooterHeightMm * _mmToTwips).round().clamp(280, 2600);
+    final bottomMarginTwips =
+        (fmt.effectiveBottomMarginMm * _mmToTwips).round().clamp(280, 3200);
+    final bottomTwips = math.max(
+      bottomMarginTwips,
+      footerTwips + (fmt.hasFooterQrCode ? 900 : 360),
+    );
     final headerTwips = hasHeaderText ? math.min(marginTwips, 480) : 360;
 
     final marginXml = isExact
