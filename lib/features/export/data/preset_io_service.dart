@@ -18,8 +18,8 @@ class PresetIoService {
   static String buildSafeFileName(String presetName) {
     final cleaned = presetName
         .trim()
-        .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
-        .replaceAll(RegExp(r'\s+'), '_');
+        .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
     final base = cleaned.isEmpty ? 'u3_preset' : cleaned;
     return '$base.u3preset.json';
   }
