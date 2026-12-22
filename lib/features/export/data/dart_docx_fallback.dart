@@ -323,9 +323,12 @@ class DartDocxFallback {
 
     final pageWTwips = (wMm * _mmToTwips).round();
     final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
-    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
-    final sideW = (printableW * 0.30).round();
-    final centerW = printableW - (sideW * 2);
+    // Span header cleanly near A4 edges (~8mm from paper edge) so Left & Right
+    // never look cramped toward the center.
+    final edgeTwips = math.min(marginTwips, (8.0 * _mmToTwips).round());
+    final headerTableW = math.max(4000, pageWTwips - 2 * edgeTwips);
+    final sideW = (headerTableW * 0.35).round();
+    final centerW = headerTableW - (sideW * 2);
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
 
     final HorizontalSlot? inlineLogoSlot = (includeHeaderLogo && !headerLogoOverflow)
@@ -343,10 +346,13 @@ class DartDocxFallback {
         HorizontalSlot.center => 'center',
         HorizontalSlot.right => 'right',
       };
+      // Explicit <w:bidi w:val="0"/> prevents Normal style's <w:bidi/> from
+      // flipping left/right alignment inward toward the center in Word!
+      const ltrPara = '<w:bidi w:val="0"/>';
 
       if (includeDateTimeHeader && fmt.dateTimeAlignment == slot) {
         cellBuf.write(
-          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+          '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
           '<w:r><w:rPr>'
           '<w:rFonts w:ascii="$wmFont" w:hAnsi="$wmFont" w:cs="$wmFont"/>'
           '<w:color w:val="666666"/><w:sz w:val="16"/><w:szCs w:val="16"/>'
@@ -360,7 +366,7 @@ class DartDocxFallback {
         final logoCx = (wMmLogo * _emuPerMm).round();
         final logoCy = (hMmLogo * _emuPerMm).round();
         cellBuf.write('''
-        <w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
+        <w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
           <wp:inline distT="0" distB="0" distL="0" distR="0">
             <wp:extent cx="$logoCx" cy="$logoCy"/>
             <wp:effectExtent l="0" t="0" r="0" b="0"/>
@@ -383,9 +389,8 @@ class DartDocxFallback {
         final slotTxt = fmt.headerTextForSlot(slot);
         if (slotTxt.isNotEmpty) {
           final dir = BidiUtils.inferDirection(slotTxt);
-          final isRtl = dir == 'rtl';
           cellBuf.write(
-            '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+            '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
             '${_buildRunsXml(slotTxt, dir, options, 20, isBold: true, isStrike: false, hexColor: headingColor)}'
             '</w:p>',
           );
@@ -394,7 +399,7 @@ class DartDocxFallback {
 
       if (cellBuf.isEmpty) {
         cellBuf.write(
-          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>',
+          '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>',
         );
       }
       return cellBuf.toString();
@@ -407,8 +412,13 @@ class DartDocxFallback {
       sb.write('''
   <w:tbl>
     <w:tblPr>
-      <w:tblW w:w="$printableW" w:type="dxa"/>
+      <w:tblW w:w="$headerTableW" w:type="dxa"/>
+      <w:tblJc w:val="center"/>
       <w:tblLayout w:type="fixed"/>
+      <w:tblCellMar>
+        <w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+        <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>
+      </w:tblCellMar>
       <w:tblBorders>
         <w:top w:val="none"/><w:left w:val="none"/>
         <w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/>
@@ -545,6 +555,9 @@ class DartDocxFallback {
         HorizontalSlot.center => 'center',
         HorizontalSlot.right => 'right',
       };
+      // Explicit <w:bidi w:val="0"/> keeps Left pinned to far-left and Right
+      // pinned to far-right in Word regardless of Normal style's <w:bidi/>.
+      const ltrPara = '<w:bidi w:val="0"/>';
       final cellBuf = StringBuffer();
 
       // Inline compact QR inside the chosen footer slot (when not overflowing)
@@ -552,7 +565,7 @@ class DartDocxFallback {
         final qrSizeEmu =
             (fmt.footerQrSizeMm.clamp(10.0, 14.0) * _emuPerMm).round();
         cellBuf.write('''
-        <w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
+        <w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
           <wp:inline distT="0" distB="0" distL="0" distR="0">
             <wp:extent cx="$qrSizeEmu" cy="$qrSizeEmu"/>
             <wp:effectExtent l="0" t="0" r="0" b="0"/>
@@ -575,9 +588,8 @@ class DartDocxFallback {
       final customSlotTxt = fmt.footerTextForSlot(slot);
       if (customSlotTxt.isNotEmpty) {
         final dir = BidiUtils.inferDirection(customSlotTxt);
-        final isRtl = dir == 'rtl';
         cellBuf.write(
-          '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
+          '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
           '${_buildRunsXml(customSlotTxt, dir, options, 16, isBold: false, isStrike: false, hexColor: '475569')}'
           '</w:p>',
         );
@@ -586,7 +598,7 @@ class DartDocxFallback {
       // Website URL in chosen slot
       if (fmt.hasCustomFooterWebsite && fmt.footerWebsiteAlignment == slot) {
         cellBuf.write(
-          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
+          '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
           '${makeTextRun(fmt.customFooterWebsite.trim(), color: '1D4ED8', sz: 14)}'
           '</w:p>',
         );
@@ -603,7 +615,7 @@ class DartDocxFallback {
       if (metaItems.isNotEmpty || cellBuf.isEmpty) {
         final joined = metaItems.join(makeTextRun('  |  '));
         cellBuf.write(
-          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="20" w:after="0"/></w:pPr>$joined</w:p>',
+          '<w:p><w:pPr>$ltrPara<w:jc w:val="$jc"/><w:spacing w:before="20" w:after="0"/></w:pPr>$joined</w:p>',
         );
       }
       return cellBuf.toString();
@@ -612,9 +624,12 @@ class DartDocxFallback {
     final (wMm, hMm) = fmt.resolvedPageSizeMm;
     final pageWTwips = (wMm * _mmToTwips).round();
     final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
-    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
-    final sideW = (printableW * 0.30).round();
-    final centerW = printableW - (sideW * 2);
+    // Span footer cleanly near A4 edges (~8mm from paper edge) so Left & Right
+    // align properly to the edges of the page.
+    final edgeTwips = math.min(marginTwips, (8.0 * _mmToTwips).round());
+    final footerTableW = math.max(4000, pageWTwips - 2 * edgeTwips);
+    final sideW = (footerTableW * 0.35).round();
+    final centerW = footerTableW - (sideW * 2);
 
     // Floating upward-overflow QR code anchored neatly at bottom-right/center/left!
     final overflowQrXml = StringBuffer();
@@ -622,11 +637,12 @@ class DartDocxFallback {
       final qrMm = fmt.footerQrSizeMm.clamp(12.0, 28.0);
       final qrEmu = (qrMm * _emuPerMm).round();
       final posV = ((hMm - 5.0 - qrMm).clamp(10.0, hMm - qrMm) * _emuPerMm).round();
+      final qrEdgeMm = math.min(fmt.marginMm, 8.0).clamp(4.0, 20.0);
       final String posHXml = switch (fmt.footerQrAlignment) {
         HorizontalSlot.right =>
-          '<wp:posOffset>${((wMm - fmt.marginMm - qrMm).clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
+          '<wp:posOffset>${((wMm - qrEdgeMm - qrMm).clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
         HorizontalSlot.left =>
-          '<wp:posOffset>${(fmt.marginMm.clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
+          '<wp:posOffset>${(qrEdgeMm.clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
         HorizontalSlot.center => '<wp:align>center</wp:align>',
       };
       overflowQrXml.write('''
@@ -668,8 +684,13 @@ class DartDocxFallback {
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:tbl>
     <w:tblPr>
-      <w:tblW w:w="$printableW" w:type="dxa"/>
+      <w:tblW w:w="$footerTableW" w:type="dxa"/>
+      <w:tblJc w:val="center"/>
       <w:tblLayout w:type="fixed"/>
+      <w:tblCellMar>
+        <w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>
+        <w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>
+      </w:tblCellMar>
       <w:tblBorders>
         <w:top w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>
         <w:left w:val="none"/><w:bottom w:val="none"/>

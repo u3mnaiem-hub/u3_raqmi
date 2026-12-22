@@ -184,10 +184,18 @@ class PdfExportService {
             );
           }
         }
-        return pw.Column(
-          mainAxisSize: pw.MainAxisSize.min,
-          crossAxisAlignment: crossAlign,
-          children: items,
+        final boxAlign = switch (slot) {
+          HorizontalSlot.left => pw.Alignment.centerLeft,
+          HorizontalSlot.center => pw.Alignment.center,
+          HorizontalSlot.right => pw.Alignment.centerRight,
+        };
+        return pw.Align(
+          alignment: boxAlign,
+          child: pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: crossAlign,
+            children: items,
+          ),
         );
       }
 
@@ -199,13 +207,16 @@ class PdfExportService {
             bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
           ),
         ),
-        child: pw.Row(
-          crossAxisAlignment: pw.CrossAxisAlignment.center,
-          children: [
-            pw.Expanded(child: buildSlotColumn(HorizontalSlot.left)),
-            pw.Expanded(child: buildSlotColumn(HorizontalSlot.center)),
-            pw.Expanded(child: buildSlotColumn(HorizontalSlot.right)),
-          ],
+        child: pw.Directionality(
+          textDirection: pw.TextDirection.ltr,
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Expanded(flex: 35, child: buildSlotColumn(HorizontalSlot.left)),
+              pw.Expanded(flex: 30, child: buildSlotColumn(HorizontalSlot.center)),
+              pw.Expanded(flex: 35, child: buildSlotColumn(HorizontalSlot.right)),
+            ],
+          ),
         ),
       );
     }
@@ -317,10 +328,18 @@ class PdfExportService {
           );
         }
 
-        return pw.Column(
-          mainAxisSize: pw.MainAxisSize.min,
-          crossAxisAlignment: crossAlign,
-          children: children,
+        final boxAlign = switch (slot) {
+          HorizontalSlot.left => pw.Alignment.centerLeft,
+          HorizontalSlot.center => pw.Alignment.center,
+          HorizontalSlot.right => pw.Alignment.centerRight,
+        };
+        return pw.Align(
+          alignment: boxAlign,
+          child: pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: crossAlign,
+            children: children,
+          ),
         );
       }
 
@@ -332,13 +351,16 @@ class PdfExportService {
             top: pw.BorderSide(color: PdfColors.grey300, width: 0.5),
           ),
         ),
-        child: pw.Row(
-          crossAxisAlignment: pw.CrossAxisAlignment.center,
-          children: [
-            pw.Expanded(child: buildFooterSlot(HorizontalSlot.left)),
-            pw.Expanded(child: buildFooterSlot(HorizontalSlot.center)),
-            pw.Expanded(child: buildFooterSlot(HorizontalSlot.right)),
-          ],
+        child: pw.Directionality(
+          textDirection: pw.TextDirection.ltr,
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Expanded(flex: 35, child: buildFooterSlot(HorizontalSlot.left)),
+              pw.Expanded(flex: 30, child: buildFooterSlot(HorizontalSlot.center)),
+              pw.Expanded(flex: 35, child: buildFooterSlot(HorizontalSlot.right)),
+            ],
+          ),
         ),
       );
     }
@@ -371,14 +393,16 @@ class PdfExportService {
       }
       final qrPt = fmt.footerQrSizeMm.clamp(12.0, 28.0) * PdfPageFormat.mm;
       final bottomPt = 5 * PdfPageFormat.mm;
+      final qrEdgePt =
+          (marginPt < 8 * PdfPageFormat.mm) ? marginPt : 8 * PdfPageFormat.mm;
       return switch (fmt.footerQrAlignment) {
         HorizontalSlot.right => pw.Positioned(
-            right: marginPt,
+            right: qrEdgePt,
             bottom: bottomPt,
             child: buildQrVisual(qrPt),
           ),
         HorizontalSlot.left => pw.Positioned(
-            left: marginPt,
+            left: qrEdgePt,
             bottom: bottomPt,
             child: buildQrVisual(qrPt),
           ),
