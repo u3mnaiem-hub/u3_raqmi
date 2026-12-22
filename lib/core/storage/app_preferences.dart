@@ -22,6 +22,7 @@ class AppPreferencesData {
     this.dailyPagesProcessed = 0,
     this.formatting = const ExportFormattingOptions(),
     this.favoriteFormatting,
+    this.favoritePresets = const [],
   });
 
   final String languageCode;
@@ -35,6 +36,7 @@ class AppPreferencesData {
   final int dailyPagesProcessed;
   final ExportFormattingOptions formatting;
   final ExportFormattingOptions? favoriteFormatting;
+  final List<NamedFormattingPreset> favoritePresets;
 
   static String todayKey() {
     final now = DateTime.now();
@@ -56,6 +58,7 @@ class AppPreferencesData {
     int? dailyPagesProcessed,
     ExportFormattingOptions? formatting,
     ExportFormattingOptions? favoriteFormatting,
+    List<NamedFormattingPreset>? favoritePresets,
   }) {
     return AppPreferencesData(
       languageCode: languageCode ?? this.languageCode,
@@ -70,6 +73,7 @@ class AppPreferencesData {
       dailyPagesProcessed: dailyPagesProcessed ?? this.dailyPagesProcessed,
       formatting: formatting ?? this.formatting,
       favoriteFormatting: favoriteFormatting ?? this.favoriteFormatting,
+      favoritePresets: favoritePresets ?? this.favoritePresets,
     );
   }
 
@@ -86,11 +90,39 @@ class AppPreferencesData {
         'formatting': formatting.toJson(),
         if (favoriteFormatting != null)
           'favoriteFormatting': favoriteFormatting!.toJson(),
+        'favoritePresets': favoritePresets.map((e) => e.toJson()).toList(),
       };
 
   factory AppPreferencesData.fromJson(Map<String, dynamic> json) {
+    final lang = (json['languageCode'] as String?) ?? 'ar';
+    final legacyFavorite = json['favoriteFormatting'] is Map<String, dynamic>
+        ? ExportFormattingOptions.fromJson(
+            json['favoriteFormatting'] as Map<String, dynamic>,
+          )
+        : null;
+
+    final parsedPresets = <NamedFormattingPreset>[];
+    if (json['favoritePresets'] is List) {
+      for (final item in json['favoritePresets'] as List) {
+        if (item is Map<String, dynamic>) {
+          parsedPresets.add(NamedFormattingPreset.fromJson(item));
+        }
+      }
+    }
+    // Migrate legacy single favoriteFormatting into named favorites list once.
+    if (parsedPresets.isEmpty && legacyFavorite != null) {
+      parsedPresets.add(
+        NamedFormattingPreset(
+          id: 'legacy_default',
+          name: lang == 'ar' ? 'التنسيق المفضل' : 'Default Favorite',
+          formatting: legacyFavorite,
+          createdAtIso: DateTime.now().toIso8601String(),
+        ),
+      );
+    }
+
     return AppPreferencesData(
-      languageCode: (json['languageCode'] as String?) ?? 'ar',
+      languageCode: lang,
       themeMode: ThemeMode.values.firstWhere(
         (e) => e.name == json['themeMode'],
         orElse: () => ThemeMode.light,
@@ -107,11 +139,8 @@ class AppPreferencesData {
               json['formatting'] as Map<String, dynamic>,
             )
           : const ExportFormattingOptions(),
-      favoriteFormatting: json['favoriteFormatting'] is Map<String, dynamic>
-          ? ExportFormattingOptions.fromJson(
-              json['favoriteFormatting'] as Map<String, dynamic>,
-            )
-          : null,
+      favoriteFormatting: legacyFavorite,
+      favoritePresets: parsedPresets,
     );
   }
 }

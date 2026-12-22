@@ -1,17 +1,20 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
 import '../../../core/storage/app_preferences.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../export/data/preset_io_service.dart';
 import '../../export/domain/export_options.dart';
 
 class AppPreferencesNotifier extends StateNotifier<AppPreferencesData> {
@@ -294,102 +297,421 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     }
 
-    final confirmed = await showDialog<bool>(
+    final nameCtrl = TextEditingController();
+    String? nameError;
+
+    final enteredName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.star_rounded, color: Colors.amber),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                isAr
-                    ? 'ملخص التنسيق المفضل (المتاح وغير المتاح)'
-                    : 'Favorite Preset Summary',
-                style: const TextStyle(fontSize: 16),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.star_rounded, color: Colors.amber),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isAr
+                      ? 'حفظ تنسيق في المفضلة'
+                      : 'Save Formatting Preset',
+                  style: const TextStyle(fontSize: 16),
+                ),
               ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  autofocus: true,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (_) {
+                    if (nameError != null) {
+                      setDialogState(() => nameError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    labelText:
+                        isAr ? 'اسم التنسيق المفضل *' : 'Favorite Preset Name *',
+                    hintText: isAr
+                        ? 'مثال: مذكرة عربي - غلاف أزرق'
+                        : 'e.g. Arabic Notes - Blue Cover',
+                    errorText: nameError,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                buildSlotGrid(
+                  isAr ? 'خانات رأس الصفحة (Header):' : 'Header Slots:',
+                  report.headerSlots,
+                ),
+                const SizedBox(height: 12),
+                buildSlotGrid(
+                  isAr ? 'خانات تذييل الصفحة (Footer):' : 'Footer Slots:',
+                  report.footerSlots,
+                ),
+                if (report.availableNotes.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    isAr ? '✅ المتاح والمفعّل:' : '✅ Available & Active:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                      color: Colors.green.shade700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ...report.availableNotes.map(
+                    (n) => Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text('• $n', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+                if (report.unavailableNotes.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    isAr ? '⚠️ غير متاح / تنبيهات:' : '⚠️ Unavailable / Notes:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                      color: Colors.orange.shade800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ...report.unavailableNotes.map(
+                    (n) => Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text('• $n', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: Text(isAr ? 'رجوع للتعديل' : 'Edit First'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                final trimmed = nameCtrl.text.trim();
+                if (trimmed.isEmpty) {
+                  setDialogState(() {
+                    nameError = isAr
+                        ? 'يرجى كتابة اسم للتنسيق المفضل'
+                        : 'Please enter a preset name';
+                  });
+                  return;
+                }
+                Navigator.of(ctx).pop(trimmed);
+              },
+              icon: const Icon(Icons.star, size: 17),
+              label: Text(isAr ? 'تأكيد الحفظ' : 'Confirm Save'),
             ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              buildSlotGrid(
-                isAr ? 'خانات رأس الصفحة (Header):' : 'Header Slots:',
-                report.headerSlots,
-              ),
-              const SizedBox(height: 12),
-              buildSlotGrid(
-                isAr ? 'خانات تذييل الصفحة (Footer):' : 'Footer Slots:',
-                report.footerSlots,
-              ),
-              if (report.availableNotes.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  isAr ? '✅ المتاح والمفعّل:' : '✅ Available & Active:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
-                    color: Colors.green.shade700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                ...report.availableNotes.map(
-                  (n) => Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Text('• $n', style: const TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
-              if (report.unavailableNotes.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  isAr ? '⚠️ غير متاح / تنبيهات:' : '⚠️ Unavailable / Notes:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
-                    color: Colors.orange.shade800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                ...report.unavailableNotes.map(
-                  (n) => Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Text('• $n', style: const TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(isAr ? 'رجوع للتعديل' : 'Edit First'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            icon: const Icon(Icons.star, size: 17),
-            label: Text(isAr ? 'تأكيد الحفظ كمفضل' : 'Confirm Save'),
-          ),
-        ],
       ),
     );
+    nameCtrl.dispose();
 
-    if (confirmed != true || !context.mounted) return;
-    await notifier.update(prefs.copyWith(favoriteFormatting: fmt));
+    if (enteredName == null || enteredName.isEmpty || !context.mounted) return;
+    final nowIso = DateTime.now().toIso8601String();
+    final updatedList = List<NamedFormattingPreset>.from(prefs.favoritePresets);
+    final existingIdx = updatedList.indexWhere(
+      (p) => p.name.trim().toLowerCase() == enteredName.toLowerCase(),
+    );
+    final savedPreset = NamedFormattingPreset(
+      id: existingIdx >= 0
+          ? updatedList[existingIdx].id
+          : 'preset_${DateTime.now().microsecondsSinceEpoch}',
+      name: enteredName,
+      formatting: fmt,
+      createdAtIso: nowIso,
+    );
+    if (existingIdx >= 0) {
+      updatedList[existingIdx] = savedPreset;
+    } else {
+      updatedList.insert(0, savedPreset);
+    }
+
+    await notifier.update(
+      prefs.copyWith(
+        favoriteFormatting: fmt,
+        favoritePresets: updatedList,
+      ),
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           isAr
-              ? 'تم حفظ الوضع الحالي كتنسيق مفضل ★'
-              : 'Saved current formatting as favorite ★',
+              ? 'تم حفظ التنسيق «$enteredName» في المفضلة ★'
+              : 'Saved preset "$enteredName" to favorites ★',
+        ),
+        action: SnackBarAction(
+          label: isAr ? 'تصدير' : 'Export',
+          onPressed: () => _exportFavoritePreset(
+            context: context,
+            preset: savedPreset,
+            isAr: isAr,
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _applyFavoritePreset({
+    required BuildContext context,
+    required NamedFormattingPreset preset,
+    required AppPreferencesData prefs,
+    required AppPreferencesNotifier notifier,
+    required bool isAr,
+  }) async {
+    _syncControllersFromFormatting(preset.formatting);
+    await notifier.update(prefs.copyWith(formatting: preset.formatting));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isAr
+              ? 'تم تطبيق التنسيق «${preset.name}» ✓'
+              : 'Applied preset "${preset.name}" ✓',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportFavoritePreset({
+    required BuildContext context,
+    required NamedFormattingPreset preset,
+    required bool isAr,
+  }) async {
+    try {
+      final bytes = await PresetIoService.encodePresetBundle(preset);
+      final fileName = PresetIoService.buildSafeFileName(preset.name);
+      if (!context.mounted) return;
+
+      final action = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  isAr
+                      ? 'تصدير التنسيق «${preset.name}»'
+                      : 'Export Preset "${preset.name}"',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isAr
+                      ? 'يتم حفظ جميع إعدادات التنسيق والصور المرفقة (اللوجو و QR والغلاف) داخل ملف واحد جاهز للاستيراد في أي نسخة جديدة من البرنامج.'
+                      : 'Saves all formatting settings and embedded images (logo, QR, cover) into one portable file for future app versions.',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop('save'),
+                  icon: const Icon(Icons.save_alt_rounded),
+                  label: Text(
+                    isAr
+                        ? 'حفظ على الجهاز (ملف خارجي)'
+                        : 'Save to Device (External File)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(ctx).pop('share'),
+                  icon: const Icon(Icons.share_outlined),
+                  label: Text(
+                    isAr
+                        ? 'مشاركة الملف (واتساب / درايف / إيميل)'
+                        : 'Share File (Drive / WhatsApp / Email)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      if (action == null || !context.mounted) return;
+
+      final tempDir = await getTemporaryDirectory();
+      final tempFile = File('${tempDir.path}/$fileName');
+      await tempFile.writeAsBytes(bytes, flush: true);
+
+      if (action == 'save') {
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: isAr ? 'حفظ ملف التنسيق المفضل' : 'Save Formatting Preset',
+          fileName: fileName,
+          bytes: bytes,
+        );
+        if (!context.mounted) return;
+        if (savedPath != null && savedPath.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isAr
+                    ? 'تم تصدير وحفظ التنسيق بنجاح: $fileName'
+                    : 'Preset exported & saved: $fileName',
+              ),
+              action: SnackBarAction(
+                label: isAr ? 'مشاركة' : 'Share',
+                onPressed: () => Share.shareXFiles(
+                  [XFile(tempFile.path)],
+                  subject: preset.name,
+                ),
+              ),
+            ),
+          );
+        }
+      } else {
+        await Share.shareXFiles(
+          [XFile(tempFile.path)],
+          subject: preset.name,
+        );
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr ? 'تعذر تصدير التنسيق: $e' : 'Failed to export preset: $e',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _importFavoritePreset({
+    required BuildContext context,
+    required AppPreferencesData prefs,
+    required AppPreferencesNotifier notifier,
+    required bool isAr,
+  }) async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        dialogTitle:
+            isAr ? 'اختر ملف تنسيق مفضل (.u3preset.json)' : 'Pick Preset File',
+        type: FileType.any,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+
+      final file = picked.files.first;
+      Uint8List? bytes = file.bytes;
+      if (bytes == null && file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception(isAr ? 'الملف فارغ' : 'Empty file');
+      }
+
+      final docsDir = await getApplicationDocumentsDirectory();
+      final assetsDir = Directory('${docsDir.path}/u3_preset_assets');
+      final imported = await PresetIoService.decodePresetBundle(
+        bytes,
+        assetsTargetDir: assetsDir,
+      );
+
+      final updatedList =
+          List<NamedFormattingPreset>.from(prefs.favoritePresets);
+      final existingIdx = updatedList.indexWhere(
+        (p) => p.name.trim().toLowerCase() == imported.name.trim().toLowerCase(),
+      );
+      if (existingIdx >= 0) {
+        updatedList[existingIdx] = imported;
+      } else {
+        updatedList.insert(0, imported);
+      }
+
+      _syncControllersFromFormatting(imported.formatting);
+      await notifier.update(
+        prefs.copyWith(
+          formatting: imported.formatting,
+          favoriteFormatting: imported.formatting,
+          favoritePresets: updatedList,
+        ),
+      );
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تم استيراد وتطبيق التنسيق «${imported.name}» بنجاح ✓'
+                : 'Imported & applied preset "${imported.name}" ✓',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تعذر استيراد ملف التنسيق (تأكد أنه ملف تنسيق U3 صحيح): $e'
+                : 'Failed to import preset file: $e',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteFavoritePreset({
+    required BuildContext context,
+    required NamedFormattingPreset preset,
+    required AppPreferencesData prefs,
+    required AppPreferencesNotifier notifier,
+    required bool isAr,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isAr ? 'حذف التنسيق المفضل' : 'Delete Favorite Preset'),
+        content: Text(
+          isAr
+              ? 'هل تريد حذف التنسيق «${preset.name}» من المفضلة؟'
+              : 'Remove "${preset.name}" from favorites?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isAr ? 'حذف' : 'Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final updated =
+        prefs.favoritePresets.where((p) => p.id != preset.id).toList();
+    await notifier.update(prefs.copyWith(favoritePresets: updated));
+  }
+
+  String _presetSummaryLine(ExportFormattingOptions f, bool isAr) {
+    final parts = <String>[f.paperSize.label, f.arabicFontFamily];
+    if (f.hasHeaderLogo) parts.add(isAr ? 'لوجو' : 'Logo');
+    if (f.hasFooterQrCode) parts.add('QR');
+    if (f.hasCoverContent) parts.add(isAr ? 'غلاف' : 'Cover');
+    return parts.join(' • ');
   }
 
   @override
@@ -486,9 +808,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  // Save / Apply Favorite Formatting Preset
+                  // Save / Import / Manage Named Favorite Formatting Presets
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
                     child: Row(
                       children: [
                         Expanded(
@@ -504,7 +826,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             label: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                isAr ? 'حفظ كوضع مفضل' : 'Save Favorite',
+                                isAr ? 'حفظ في المفضلة' : 'Save Favorite',
                               ),
                             ),
                           ),
@@ -512,30 +834,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: prefs.favoriteFormatting == null
-                                ? null
-                                : () async {
-                                    final fav = prefs.favoriteFormatting!;
-                                    _syncControllersFromFormatting(fav);
-                                    await notifier.update(
-                                      prefs.copyWith(formatting: fav),
-                                    );
-                                    if (!context.mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          isAr
-                                              ? 'تم تطبيق الوضع المفضل ✓'
-                                              : 'Applied favorite preset ✓',
-                                        ),
-                                      ),
-                                    );
-                                  },
-                            icon: const Icon(Icons.auto_fix_high, size: 17),
+                            onPressed: () => _importFavoritePreset(
+                              context: context,
+                              prefs: prefs,
+                              notifier: notifier,
+                              isAr: isAr,
+                            ),
+                            icon: const Icon(Icons.file_download_outlined, size: 17),
                             label: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                isAr ? 'تطبيق المفضل' : 'Apply Favorite',
+                                isAr ? 'استيراد تنسيق' : 'Import Preset',
                               ),
                             ),
                           ),
@@ -543,6 +852,143 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
                     ),
                   ),
+                  if (prefs.favoritePresets.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest
+                              .withOpacity(0.35),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .outlineVariant
+                                .withOpacity(0.5),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                              child: Text(
+                                isAr
+                                    ? 'التنسيقات المفضلة المحفوظة (${prefs.favoritePresets.length})'
+                                    : 'Saved Favorite Presets (${prefs.favoritePresets.length})',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            ...prefs.favoritePresets.map((preset) {
+                              return ListTile(
+                                dense: true,
+                                visualDensity: VisualDensity.compact,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 0,
+                                ),
+                                leading: const Icon(
+                                  Icons.star_rounded,
+                                  color: Colors.amber,
+                                  size: 20,
+                                ),
+                                title: Text(
+                                  preset.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  _presetSummaryLine(preset.formatting, isAr),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onTap: () => _applyFavoritePreset(
+                                  context: context,
+                                  preset: preset,
+                                  prefs: prefs,
+                                  notifier: notifier,
+                                  isAr: isAr,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: isAr ? 'تطبيق التنسيق' : 'Apply',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.auto_fix_high,
+                                        size: 18,
+                                      ),
+                                      onPressed: () => _applyFavoritePreset(
+                                        context: context,
+                                        preset: preset,
+                                        prefs: prefs,
+                                        notifier: notifier,
+                                        isAr: isAr,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: isAr
+                                          ? 'تصدير وحفظ خارج التطبيق'
+                                          : 'Export & Save Outside App',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.ios_share_rounded,
+                                        size: 18,
+                                      ),
+                                      onPressed: () => _exportFavoritePreset(
+                                        context: context,
+                                        preset: preset,
+                                        isAr: isAr,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: isAr ? 'حذف' : 'Delete',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: Colors.redAccent,
+                                      ),
+                                      onPressed: () => _deleteFavoritePreset(
+                                        context: context,
+                                        preset: preset,
+                                        prefs: prefs,
+                                        notifier: notifier,
+                                        isAr: isAr,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Text(
+                        isAr
+                            ? 'احفظ تنسيقاتك المفضلة بأسماء مخصصة ويمكنك تصديرها كملف خارجي واستيرادها في أي نسخة جديدة من البرنامج.'
+                            : 'Save named favorite presets and export them as portable files for future app versions.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   ListTile(
                     title: Text(isAr ? 'نظام التخطيط والورق' : 'Page Layout Mode'),
                     subtitle: Padding(

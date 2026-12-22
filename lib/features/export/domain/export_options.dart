@@ -659,6 +659,58 @@ class FormattingAvailabilityReport {
   final List<String> unavailableNotes;
 }
 
+class NamedFormattingPreset {
+  const NamedFormattingPreset({
+    required this.id,
+    required this.name,
+    required this.formatting,
+    required this.createdAtIso,
+  });
+
+  final String id;
+  final String name;
+  final ExportFormattingOptions formatting;
+  final String createdAtIso;
+
+  NamedFormattingPreset copyWith({
+    String? id,
+    String? name,
+    ExportFormattingOptions? formatting,
+    String? createdAtIso,
+  }) {
+    return NamedFormattingPreset(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      formatting: formatting ?? this.formatting,
+      createdAtIso: createdAtIso ?? this.createdAtIso,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'createdAtIso': createdAtIso,
+        'formatting': formatting.toJson(),
+      };
+
+  factory NamedFormattingPreset.fromJson(Map<String, dynamic> json) {
+    final fmtMap = json['formatting'];
+    return NamedFormattingPreset(
+      id: (json['id'] as String?)?.trim().isNotEmpty == true
+          ? (json['id'] as String).trim()
+          : DateTime.now().microsecondsSinceEpoch.toString(),
+      name: (json['name'] as String?)?.trim().isNotEmpty == true
+          ? (json['name'] as String).trim()
+          : 'Preset',
+      createdAtIso: (json['createdAtIso'] as String?) ??
+          DateTime.now().toIso8601String(),
+      formatting: fmtMap is Map<String, dynamic>
+          ? ExportFormattingOptions.fromJson(fmtMap)
+          : const ExportFormattingOptions(),
+    );
+  }
+}
+
 class ExportOptions {
   const ExportOptions({
     this.mode = ExportLayoutMode.flow,
