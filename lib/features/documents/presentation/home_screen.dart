@@ -349,6 +349,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       : const Color(0xFF0F4C5C),
                                 ),
                               ),
+                              const SizedBox(height: 10),
+                              GlassIconButton(
+                                tooltip: isAr
+                                    ? 'دليل الاستخدام والمساعدة'
+                                    : 'Help & User Guide',
+                                onTap: () => context.push('/help'),
+                                child: const Icon(
+                                  Icons.help_outline_rounded,
+                                  size: 19,
+                                  color: Color(0xFF0EA5E9),
+                                ),
+                              ),
                             ],
                           ),
                         ),

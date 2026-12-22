@@ -4,6 +4,7 @@ import '../features/capture/presentation/capture_screen.dart';
 import '../features/documents/presentation/home_screen.dart';
 import '../features/review/presentation/review_screen.dart';
 import '../features/settings/presentation/about_screen.dart';
+import '../features/settings/presentation/help_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 
 final appRouter = GoRouter(
@@ -30,6 +31,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/about',
       builder: (_, __) => const AboutScreen(),
+    ),
+    GoRoute(
+      path: '/help',
+      builder: (_, __) => const HelpScreen(),
     ),
   ],
 );
