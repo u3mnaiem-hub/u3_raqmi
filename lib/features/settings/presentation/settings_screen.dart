@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/security/secure_key_storage.dart';
@@ -274,6 +278,72 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
+                  // Save / Apply Favorite Formatting Preset
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: () async {
+                              await notifier.update(
+                                prefs.copyWith(favoriteFormatting: fmt),
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isAr
+                                        ? 'تم حفظ الوضع الحالي كتنسيق مفضل ★'
+                                        : 'Saved current formatting as favorite ★',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.star_outline, size: 17),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                isAr ? 'حفظ كوضع مفضل' : 'Save Favorite',
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: prefs.favoriteFormatting == null
+                                ? null
+                                : () async {
+                                    final fav = prefs.favoriteFormatting!;
+                                    _headerTextCtrl.text = fav.headerText;
+                                    _watermarkCtrl.text = fav.watermarkText;
+                                    await notifier.update(
+                                      prefs.copyWith(formatting: fav),
+                                    );
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isAr
+                                              ? 'تم تطبيق الوضع المفضل ✓'
+                                              : 'Applied favorite preset ✓',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.auto_fix_high, size: 17),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                isAr ? 'تطبيق المفضل' : 'Apply Favorite',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   ListTile(
                     title: Text(isAr ? 'نظام التخطيط والورق' : 'Page Layout Mode'),
                     subtitle: Padding(
@@ -382,8 +452,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ListTile(
                     title: Text(
                       isAr
-                          ? 'ارتفاع التذييل (Footer): ${fmt.footerHeightMm.round()} مم'
+                          ? 'ارتفاع تذييل الصفحة: ${fmt.footerHeightMm.round()} مم'
                           : 'Footer Height: ${fmt.footerHeightMm.round()} mm',
+                      style: const TextStyle(fontSize: 13.5),
                     ),
                     subtitle: Slider(
                       min: 5,
@@ -532,11 +603,128 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         isDense: true,
                         prefixIcon: const Icon(Icons.branding_watermark_outlined),
                         labelText: isAr
-                            ? 'علامة مائية بالورب على كل صفحة (اختياري)'
-                            : 'Diagonal page watermark (optional)',
+                            ? 'علامة مائية نصية بالورب على كل صفحة (اختياري)'
+                            : 'Diagonal text watermark (optional)',
                         hintText: isAr
                             ? 'مثال: سري / نسخة تجريبية / اسمك…'
                             : 'e.g. CONFIDENTIAL / Draft…',
+                      ),
+                    ),
+                  ),
+                  // Custom Logo / Thumbnail Image (Top Right / Center / Left / Watermark)
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'لوجو أو صورة مصغّرة للصفحات'
+                          : 'Page Logo / Watermark Image',
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              if (fmt.customLogoPath.isNotEmpty &&
+                                  File(fmt.customLogoPath).existsSync()) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.file(
+                                    File(fmt.customLogoPath),
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await ImagePicker()
+                                        .pickImage(source: ImageSource.gallery);
+                                    if (picked == null) return;
+                                    final docsDir =
+                                        await getApplicationDocumentsDirectory();
+                                    final dest = File(
+                                      '${docsDir.path}/u3_custom_logo_${DateTime.now().millisecondsSinceEpoch}.png',
+                                    );
+                                    await File(picked.path).copy(dest.path);
+                                    final nextPlacement =
+                                        fmt.customLogoPlacement ==
+                                                CustomLogoPlacement.none
+                                            ? CustomLogoPlacement.topRight
+                                            : fmt.customLogoPlacement;
+                                    updateFmt(
+                                      fmt.copyWith(
+                                        customLogoPath: dest.path,
+                                        customLogoPlacement: nextPlacement,
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      isAr ? 'اختيار لوجو / صورة' : 'Pick Logo / Image',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (fmt.customLogoPath.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: isAr ? 'حذف اللوجو' : 'Remove logo',
+                                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                                  onPressed: () => updateFmt(
+                                    fmt.copyWith(
+                                      customLogoPath: '',
+                                      customLogoPlacement: CustomLogoPlacement.none,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (fmt.customLogoPath.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ChoiceChip(
+                                  label: Text(isAr ? 'أعلى يمين' : 'Top Right', style: const TextStyle(fontSize: 11.5)),
+                                  selected: fmt.customLogoPlacement == CustomLogoPlacement.topRight,
+                                  onSelected: (_) => updateFmt(
+                                    fmt.copyWith(customLogoPlacement: CustomLogoPlacement.topRight),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: Text(isAr ? 'أعلى منتصف' : 'Top Center', style: const TextStyle(fontSize: 11.5)),
+                                  selected: fmt.customLogoPlacement == CustomLogoPlacement.topCenter,
+                                  onSelected: (_) => updateFmt(
+                                    fmt.copyWith(customLogoPlacement: CustomLogoPlacement.topCenter),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: Text(isAr ? 'أعلى يسار' : 'Top Left', style: const TextStyle(fontSize: 11.5)),
+                                  selected: fmt.customLogoPlacement == CustomLogoPlacement.topLeft,
+                                  onSelected: (_) => updateFmt(
+                                    fmt.copyWith(customLogoPlacement: CustomLogoPlacement.topLeft),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: Text(isAr ? 'كعلامة مائية' : 'As Watermark', style: const TextStyle(fontSize: 11.5)),
+                                  selected: fmt.customLogoPlacement == CustomLogoPlacement.watermark,
+                                  onSelected: (_) => updateFmt(
+                                    fmt.copyWith(customLogoPlacement: CustomLogoPlacement.watermark),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
@@ -550,6 +738,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) =>
                         updateFmt(fmt.copyWith(autoNumberPages: v)),
                   ),
+                  if (fmt.autoNumberPages)
+                    _buildSlotSelector(
+                      title: isAr ? 'موضع رقم الصفحة' : 'Page Number Position',
+                      value: fmt.pageNumberAlignment,
+                      isAr: isAr,
+                      onChanged: (s) =>
+                          updateFmt(fmt.copyWith(pageNumberAlignment: s)),
+                    ),
                   ListTile(
                     title: Text(
                       isAr
@@ -587,16 +783,83 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     value: fmt.addPageBorder,
                     onChanged: (v) => updateFmt(fmt.copyWith(addPageBorder: v)),
                   ),
+                  if (fmt.addPageBorder)
+                    ListTile(
+                      title: Text(
+                        isAr ? 'لون إطار الصفحة' : 'Page Border Color',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: ExportFormattingOptions.headingColorPalette
+                              .map((hex) {
+                            final colorVal = Color(int.parse('0xFF$hex'));
+                            final selected =
+                                fmt.pageBorderColorHex.toUpperCase() ==
+                                    hex.toUpperCase();
+                            return GestureDetector(
+                              onTap: () => updateFmt(
+                                fmt.copyWith(pageBorderColorHex: hex),
+                              ),
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: colorVal,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: selected
+                                        ? Colors.white
+                                        : Colors.black26,
+                                    width: selected ? 3 : 1,
+                                  ),
+                                ),
+                                child: selected
+                                    ? const Icon(
+                                        Icons.check,
+                                        color: Colors.white,
+                                        size: 16,
+                                      )
+                                    : null,
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                  _buildSlotSelector(
+                    title: isAr
+                        ? 'موضع تذييل الصفحة'
+                        : 'Footer Position (Default: Left)',
+                    value: fmt.footerAlignment,
+                    isAr: isAr,
+                    onChanged: (s) =>
+                        updateFmt(fmt.copyWith(footerAlignment: s)),
+                  ),
                   SwitchListTile(
                     title: Text(
                       isAr
-                          ? 'إضافة التاريخ والوقت في التذييل (Footer)'
+                          ? 'إضافة التاريخ والوقت في تذييل الصفحة'
                           : 'Include date & time in footer',
+                      style: const TextStyle(fontSize: 13.5),
                     ),
                     value: fmt.includeDateTimeFooter,
                     onChanged: (v) =>
                         updateFmt(fmt.copyWith(includeDateTimeFooter: v)),
                   ),
+                  if (fmt.includeDateTimeFooter)
+                    _buildSlotSelector(
+                      title: isAr
+                          ? 'موضع التاريخ والوقت'
+                          : 'Date & Time Position',
+                      value: fmt.dateTimeAlignment,
+                      isAr: isAr,
+                      onChanged: (s) =>
+                          updateFmt(fmt.copyWith(dateTimeAlignment: s)),
+                    ),
                 ],
               ),
             ),
@@ -886,6 +1149,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlotSelector({
+    required String title,
+    required HorizontalSlot value,
+    required bool isAr,
+    required ValueChanged<HorizontalSlot> onChanged,
+  }) {
+    return ListTile(
+      title: Text(title, style: const TextStyle(fontSize: 13)),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: SegmentedButton<HorizontalSlot>(
+          segments: [
+            ButtonSegment(
+              value: HorizontalSlot.right,
+              label: Text(isAr ? 'يمين' : 'Right'),
+            ),
+            ButtonSegment(
+              value: HorizontalSlot.center,
+              label: Text(isAr ? 'منتصف' : 'Center'),
+            ),
+            ButtonSegment(
+              value: HorizontalSlot.left,
+              label: Text(isAr ? 'يسار' : 'Left'),
+            ),
+          ],
+          selected: {value},
+          onSelectionChanged: (s) => onChanged(s.first),
         ),
       ),
     );

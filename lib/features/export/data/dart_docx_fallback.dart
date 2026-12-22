@@ -68,6 +68,7 @@ class DartDocxFallback {
     required List<PageLayout> pages,
     required ExportOptions options,
     Uint8List? watermarkPngBytes,
+    Uint8List? headerLogoPngBytes,
   }) {
     final archive = Archive();
     final fmt = options.formatting;
@@ -77,11 +78,20 @@ class DartDocxFallback {
     );
     final hasHeaderText =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
-    final hasWatermark = fmt.watermarkText.trim().isNotEmpty;
+    final hasHeaderLogo = headerLogoPngBytes != null &&
+        headerLogoPngBytes.isNotEmpty &&
+        (fmt.customLogoPlacement == CustomLogoPlacement.topRight ||
+            fmt.customLogoPlacement == CustomLogoPlacement.topCenter ||
+            fmt.customLogoPlacement == CustomLogoPlacement.topLeft);
+    final hasLogoWatermark = watermarkPngBytes != null &&
+        watermarkPngBytes.isNotEmpty &&
+        fmt.customLogoPlacement == CustomLogoPlacement.watermark;
+    final hasTextWatermark = fmt.watermarkText.trim().isNotEmpty;
+    final hasWatermark = hasLogoWatermark || hasTextWatermark;
     final hasWatermarkPng = hasWatermark &&
         watermarkPngBytes != null &&
         watermarkPngBytes.isNotEmpty;
-    final hasHeaderPart = hasHeaderText || hasWatermark;
+    final hasHeaderPart = hasHeaderText || hasWatermark || hasHeaderLogo;
 
     final mediaFiles = <String, Uint8List>{};
     final mediaRelIds = <String, String>{}; // path -> rId
@@ -89,7 +99,7 @@ class DartDocxFallback {
     final documentXml = _buildDocumentXml(
       pages: pages,
       options: options,
-      hasHeaderText: hasHeaderText,
+      hasHeaderText: hasHeaderText || hasHeaderLogo,
       hasWatermark: hasWatermark,
       mediaFiles: mediaFiles,
       mediaRelIds: mediaRelIds,
@@ -100,7 +110,8 @@ class DartDocxFallback {
         '[Content_Types].xml',
         _buildContentTypesXml(
           hasHeader: hasHeaderPart,
-          hasPngMedia: mediaFiles.isNotEmpty || hasWatermarkPng,
+          hasPngMedia:
+              mediaFiles.isNotEmpty || hasWatermarkPng || hasHeaderLogo,
         ),
       ),
     );
@@ -126,6 +137,7 @@ class DartDocxFallback {
     archive.addFile(_xmlFile('word/settings.xml', _settingsXml));
     archive.addFile(_xmlFile('word/styles.xml', _stylesXml));
     if (hasHeaderPart) {
+      final hdrRels = <String, String>{};
       if (hasWatermarkPng) {
         archive.addFile(
           ArchiveFile(
@@ -134,8 +146,24 @@ class DartDocxFallback {
             watermarkPngBytes,
           ),
         );
+        hdrRels['rIdWm1'] = 'media/watermark.png';
+      }
+      if (hasHeaderLogo) {
         archive.addFile(
-          _xmlFile('word/_rels/header1.xml.rels', _headerWatermarkRelsXml),
+          ArchiveFile(
+            'word/media/header_logo.png',
+            headerLogoPngBytes.length,
+            headerLogoPngBytes,
+          ),
+        );
+        hdrRels['rIdLogo1'] = 'media/header_logo.png';
+      }
+      if (hdrRels.isNotEmpty) {
+        archive.addFile(
+          _xmlFile(
+            'word/_rels/header1.xml.rels',
+            _buildHeaderRelsXml(hdrRels),
+          ),
         );
       }
       archive.addFile(
@@ -144,6 +172,7 @@ class DartDocxFallback {
           _buildHeaderXml(
             options: options,
             includeHeaderText: hasHeaderText,
+            includeHeaderLogo: hasHeaderLogo,
             includeWatermark: hasWatermark,
             useDrawingMlWatermarkPng: hasWatermarkPng,
           ),
@@ -169,20 +198,47 @@ class DartDocxFallback {
   String _buildHeaderXml({
     required ExportOptions options,
     required bool includeHeaderText,
+    bool includeHeaderLogo = false,
     required bool includeWatermark,
     bool useDrawingMlWatermarkPng = false,
   }) {
-    final text = options.formatting.headerText.trim();
+    final fmt = options.formatting;
+    final text = fmt.headerText.trim();
     final dir = BidiUtils.inferDirection(text);
     final isRtl = dir == 'rtl';
-    final headingColor = options.formatting.headingColorHex;
-    final wm = _esc(options.formatting.watermarkText.trim());
+    final headingColor = fmt.headingColorHex;
+    final wm = _esc(fmt.watermarkText.trim());
     final wmFont = _esc(options.arabicFontFamily);
-    final (wMm, hMm) = options.formatting.resolvedPageSizeMm;
-    final wmCx = (wMm * 0.90 * _emuPerMm).round();
-    final wmCy = (hMm * 0.90 * _emuPerMm).round();
+    final (wMm, hMm) = fmt.resolvedPageSizeMm;
+    final wmCx = (wMm * 0.85 * _emuPerMm).round();
+    final wmCy = (hMm * 0.85 * _emuPerMm).round();
 
     final sb = StringBuffer();
+    if (includeHeaderLogo) {
+      final logoJc = switch (fmt.customLogoPlacement) {
+        CustomLogoPlacement.topRight => 'right',
+        CustomLogoPlacement.topLeft => 'left',
+        _ => 'center',
+      };
+      final logoCx = (26 * _emuPerMm).round();
+      final logoCy = (14 * _emuPerMm).round();
+      sb.write('''
+  <w:p><w:pPr><w:jc w:val="$logoJc"/></w:pPr><w:r><w:drawing>
+    <wp:inline distT="0" distB="0" distL="0" distR="0">
+      <wp:extent cx="$logoCx" cy="$logoCy"/>
+      <wp:docPr id="902" name="HeaderLogo"/>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+          <pic:pic>
+            <pic:nvPicPr><pic:cNvPr id="902" name="header_logo.png"/><pic:cNvPicPr/></pic:nvPicPr>
+            <pic:blipFill><a:blip r:embed="rIdLogo1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$logoCx" cy="$logoCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+          </pic:pic>
+        </a:graphicData>
+      </a:graphic>
+    </wp:inline>
+  </w:drawing></w:r></w:p>''');
+    }
     if (includeHeaderText && text.isNotEmpty) {
       sb.write(
         '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="center"/>'
@@ -192,7 +248,7 @@ class DartDocxFallback {
       );
     }
 
-    if (includeWatermark && wm.isNotEmpty) {
+    if (includeWatermark && (useDrawingMlWatermarkPng || wm.isNotEmpty)) {
       if (useDrawingMlWatermarkPng) {
         // Universal DrawingML behind-text PNG watermark — renders cleanly on
         // Microsoft Word Android, Word Desktop, Google Docs, and WPS Office!
@@ -253,50 +309,54 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool includeAutoPageNumber,
   }) {
-    final sb = StringBuffer();
+    final fmt = options.formatting;
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final font = _esc(options.arabicFontFamily);
 
-    sb.write('<w:p><w:pPr><w:jc w:val="left"/></w:pPr>');
-
-    // Mandatory app signature in small font (8pt = 16 half-points)
-    sb.write(
-      '<w:r><w:rPr>'
-      '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
-      '<w:color w:val="666666"/>'
-      '<w:sz w:val="16"/><w:szCs w:val="16"/>'
-      '</w:rPr>'
-      '<w:t xml:space="preserve">${_esc(ExportFormattingOptions.mandatoryFooterText)}</w:t></w:r>',
-    );
-
-    if (options.formatting.includeDateTimeFooter) {
-      sb.write(
+    String makeTextRun(String txt) =>
         '<w:r><w:rPr>'
         '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
         '<w:color w:val="666666"/>'
         '<w:sz w:val="16"/><w:szCs w:val="16"/>'
         '</w:rPr>'
-        '<w:t xml:space="preserve">  |  $nowStr</w:t></w:r>',
-      );
+        '<w:t xml:space="preserve">${_esc(txt)}</w:t></w:r>';
+
+    String buildSlotXml(HorizontalSlot slot) {
+      final items = <String>[];
+      if (fmt.footerAlignment == slot) {
+        items.add(makeTextRun(ExportFormattingOptions.mandatoryFooterText));
+      }
+      if (fmt.includeDateTimeFooter && fmt.dateTimeAlignment == slot) {
+        items.add(makeTextRun(nowStr));
+      }
+      if (includeAutoPageNumber && fmt.pageNumberAlignment == slot) {
+        items.add('<w:fldSimple w:instr="PAGE"/>');
+      }
+      if (items.isEmpty) return '';
+      return items.join(makeTextRun('  |  '));
     }
 
-    if (includeAutoPageNumber) {
-      sb.write(
-        '<w:r><w:rPr>'
-        '<w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>'
-        '<w:color w:val="666666"/>'
-        '<w:sz w:val="16"/><w:szCs w:val="16"/>'
-        '</w:rPr>'
-        '<w:t xml:space="preserve">  |  </w:t></w:r>'
-        '<w:fldSimple w:instr="PAGE"/>',
-      );
-    }
+    final leftXml = buildSlotXml(HorizontalSlot.left);
+    final centerXml = buildSlotXml(HorizontalSlot.center);
+    final rightXml = buildSlotXml(HorizontalSlot.right);
 
-    sb.write('</w:p>');
-
+    // 3-column borderless table so Left / Center / Right footer elements sit cleanly on one line
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  $sb
+  <w:tbl>
+    <w:tblPr>
+      <w:tblW w:w="5000" w:type="pct"/>
+      <w:tblBorders>
+        <w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>
+        <w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tr>
+      <w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/></w:pPr>$leftXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1666" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr>$centerXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="1667" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr>$rightXml</w:p></w:tc>
+    </w:tr>
+  </w:tbl>
 </w:ftr>''';
   }
 
@@ -508,10 +568,10 @@ class DartDocxFallback {
 
     final pageBorderXml = fmt.addPageBorder
         ? '<w:pgBorders w:offsetFrom="page">'
-            '<w:top w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
-            '<w:left w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
-            '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
-            '<w:right w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
+            '<w:top w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+            '<w:left w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+            '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+            '<w:right w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
             '</w:pgBorders>'
         : '';
 
@@ -730,10 +790,18 @@ class DartDocxFallback {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>''';
 
-  static const _headerWatermarkRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  String _buildHeaderRelsXml(Map<String, String> rels) {
+    final sb = StringBuffer();
+    rels.forEach((id, target) {
+      sb.write(
+        '<Relationship Id="$id" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="$target"/>',
+      );
+    });
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rIdWm1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/watermark.png"/>
+  $sb
 </Relationships>''';
+  }
 
   // Modern OOXML settings (Word 2013+/Mobile) with ZERO read-only / protection flags
   static const _settingsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

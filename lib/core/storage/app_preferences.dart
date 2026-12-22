@@ -21,6 +21,7 @@ class AppPreferencesData {
     this.usageDateKey = '',
     this.dailyPagesProcessed = 0,
     this.formatting = const ExportFormattingOptions(),
+    this.favoriteFormatting,
   });
 
   final String languageCode;
@@ -33,6 +34,7 @@ class AppPreferencesData {
   final String usageDateKey;
   final int dailyPagesProcessed;
   final ExportFormattingOptions formatting;
+  final ExportFormattingOptions? favoriteFormatting;
 
   static String todayKey() {
     final now = DateTime.now();
@@ -53,6 +55,7 @@ class AppPreferencesData {
     String? usageDateKey,
     int? dailyPagesProcessed,
     ExportFormattingOptions? formatting,
+    ExportFormattingOptions? favoriteFormatting,
   }) {
     return AppPreferencesData(
       languageCode: languageCode ?? this.languageCode,
@@ -66,6 +69,7 @@ class AppPreferencesData {
       usageDateKey: usageDateKey ?? this.usageDateKey,
       dailyPagesProcessed: dailyPagesProcessed ?? this.dailyPagesProcessed,
       formatting: formatting ?? this.formatting,
+      favoriteFormatting: favoriteFormatting ?? this.favoriteFormatting,
     );
   }
 
@@ -80,6 +84,8 @@ class AppPreferencesData {
         'usageDateKey': usageDateKey,
         'dailyPagesProcessed': dailyPagesProcessed,
         'formatting': formatting.toJson(),
+        if (favoriteFormatting != null)
+          'favoriteFormatting': favoriteFormatting!.toJson(),
       };
 
   factory AppPreferencesData.fromJson(Map<String, dynamic> json) {
@@ -101,6 +107,11 @@ class AppPreferencesData {
               json['formatting'] as Map<String, dynamic>,
             )
           : const ExportFormattingOptions(),
+      favoriteFormatting: json['favoriteFormatting'] is Map<String, dynamic>
+          ? ExportFormattingOptions.fromJson(
+              json['favoriteFormatting'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 }

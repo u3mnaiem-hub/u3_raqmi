@@ -41,12 +41,21 @@ class ExportService {
             baseUrl.startsWith('http://')) &&
         !baseUrl.contains('YOUR_PROJECT_ID');
 
-    final Uint8List? watermarkPng =
-        options.formatting.watermarkText.trim().isNotEmpty
-            ? await PdfExportService().renderDiagonalWatermarkPng(
-                options.formatting.watermarkText,
-              )
-            : null;
+    final fmt = options.formatting;
+    final pdfSvc = PdfExportService();
+    Uint8List? watermarkPng;
+    Uint8List? headerLogoPng;
+
+    if (fmt.customLogoPath.isNotEmpty && File(fmt.customLogoPath).existsSync()) {
+      if (fmt.customLogoPlacement == CustomLogoPlacement.watermark) {
+        watermarkPng = await pdfSvc.prepareLogoWatermarkPng(fmt.customLogoPath);
+      } else if (fmt.customLogoPlacement != CustomLogoPlacement.none) {
+        headerLogoPng = await File(fmt.customLogoPath).readAsBytes();
+      }
+    }
+    if (watermarkPng == null && fmt.watermarkText.trim().isNotEmpty) {
+      watermarkPng = await pdfSvc.renderDiagonalWatermarkPng(fmt.watermarkText);
+    }
 
     Uint8List bytes;
     if (hasCustomBackend) {
@@ -63,6 +72,7 @@ class ExportService {
           pages: pages,
           options: options,
           watermarkPngBytes: watermarkPng,
+          headerLogoPngBytes: headerLogoPng,
         );
       }
     } else {
@@ -72,6 +82,7 @@ class ExportService {
         pages: pages,
         options: options,
         watermarkPngBytes: watermarkPng,
+        headerLogoPngBytes: headerLogoPng,
       );
     }
 

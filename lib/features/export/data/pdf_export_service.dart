@@ -43,6 +43,9 @@ class PdfExportService {
     final headingColor = PdfColor.fromInt(
       int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
     );
+    final borderColor = PdfColor.fromInt(
+      int.tryParse('0xFF${fmt.pageBorderColorHex}') ?? 0xFF0F4C5C,
+    );
     final wmText = fmt.watermarkText.trim();
     final (wMm, hMm) = fmt.resolvedPageSizeMm;
     final configuredFormat = PdfPageFormat(
@@ -53,6 +56,16 @@ class PdfExportService {
     final footerHeightPt = fmt.footerHeightMm * PdfPageFormat.mm;
     final hasHeader =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
+    final hasLogoFile = fmt.customLogoPath.isNotEmpty &&
+        File(fmt.customLogoPath).existsSync();
+    final logoBytes =
+        hasLogoFile ? File(fmt.customLogoPath).readAsBytesSync() : null;
+    final logoInHeader = logoBytes != null &&
+        (fmt.customLogoPlacement == CustomLogoPlacement.topRight ||
+            fmt.customLogoPlacement == CustomLogoPlacement.topCenter ||
+            fmt.customLogoPlacement == CustomLogoPlacement.topLeft);
+    final logoAsWatermark = logoBytes != null &&
+        fmt.customLogoPlacement == CustomLogoPlacement.watermark;
 
     final theme = regularFont != null
         ? pw.ThemeData.withFont(
@@ -70,11 +83,50 @@ class PdfExportService {
     int paragraphCounter = 0;
 
     pw.Widget? buildHeaderWidget(int pageNumber) {
-      if (!hasHeader) return null;
-      if (fmt.headerMode == PageHeaderMode.firstPageOnly && pageNumber != 1) {
-        return null;
+      final showHeaderText = hasHeader &&
+          !(fmt.headerMode == PageHeaderMode.firstPageOnly && pageNumber != 1);
+      if (!showHeaderText && !logoInHeader) return null;
+
+      final headerItems = <pw.Widget>[];
+      if (logoInHeader) {
+        final logoAlign = switch (fmt.customLogoPlacement) {
+          CustomLogoPlacement.topRight => pw.Alignment.centerRight,
+          CustomLogoPlacement.topLeft => pw.Alignment.centerLeft,
+          _ => pw.Alignment.center,
+        };
+        headerItems.add(
+          pw.Align(
+            alignment: logoAlign,
+            child: pw.Image(
+              pw.MemoryImage(logoBytes),
+              height: 36,
+              fit: pw.BoxFit.contain,
+            ),
+          ),
+        );
       }
-      final dir = BidiUtils.inferDirection(fmt.headerText);
+      if (showHeaderText) {
+        final dir = BidiUtils.inferDirection(fmt.headerText);
+        headerItems.add(
+          pw.Padding(
+            padding: pw.EdgeInsets.only(top: logoInHeader ? 4 : 0),
+            child: pw.Directionality(
+              textDirection:
+                  dir == 'rtl' ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+              child: pw.Text(
+                fmt.headerText.trim(),
+                style: pw.TextStyle(
+                  font: boldFont ?? regularFont,
+                  fontSize: 10,
+                  fontWeight: pw.FontWeight.bold,
+                  color: headingColor,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
       return pw.Container(
         alignment: pw.Alignment.center,
         padding: const pw.EdgeInsets.only(bottom: 6),
@@ -84,49 +136,82 @@ class PdfExportService {
             bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
           ),
         ),
-        child: pw.Directionality(
-          textDirection:
-              dir == 'rtl' ? pw.TextDirection.rtl : pw.TextDirection.ltr,
-          child: pw.Text(
-            fmt.headerText.trim(),
-            style: pw.TextStyle(
-              font: boldFont ?? regularFont,
-              fontSize: 10,
-              fontWeight: pw.FontWeight.bold,
-              color: _headingAccent,
-            ),
-          ),
+        child: pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          children: headerItems,
         ),
       );
     }
 
     pw.Widget buildFooterWidget(int pageNumber, bool hasExistingPageNum) {
-      final parts = <String>[ExportFormattingOptions.mandatoryFooterText];
-      if (fmt.includeDateTimeFooter) parts.add(nowStr);
-      if (fmt.autoNumberPages && !hasExistingPageNum) {
-        parts.add('$pageNumber');
+      String slotText(HorizontalSlot slot) {
+        final parts = <String>[];
+        if (fmt.footerAlignment == slot) {
+          parts.add(ExportFormattingOptions.mandatoryFooterText);
+        }
+        if (fmt.includeDateTimeFooter && fmt.dateTimeAlignment == slot) {
+          parts.add(nowStr);
+        }
+        if (fmt.autoNumberPages &&
+            !hasExistingPageNum &&
+            fmt.pageNumberAlignment == slot) {
+          parts.add('$pageNumber');
+        }
+        return parts.join('  |  ');
       }
+
+      final style = pw.TextStyle(
+        font: regularFont,
+        fontSize: 8,
+        color: _footerGrey,
+      );
+
       return pw.Container(
         height: footerHeightPt,
-        alignment: pw.Alignment.centerLeft,
         padding: const pw.EdgeInsets.only(top: 4),
         decoration: const pw.BoxDecoration(
           border: pw.Border(
             top: pw.BorderSide(color: PdfColors.grey300, width: 0.5),
           ),
         ),
-        child: pw.Text(
-          parts.join('  |  '),
-          style: pw.TextStyle(
-            font: regularFont,
-            fontSize: 8,
-            color: _footerGrey,
-          ),
+        child: pw.Row(
+          children: [
+            pw.Expanded(
+              child: pw.Align(
+                alignment: pw.Alignment.centerLeft,
+                child: pw.Text(slotText(HorizontalSlot.left), style: style),
+              ),
+            ),
+            pw.Expanded(
+              child: pw.Align(
+                alignment: pw.Alignment.center,
+                child: pw.Text(slotText(HorizontalSlot.center), style: style),
+              ),
+            ),
+            pw.Expanded(
+              child: pw.Align(
+                alignment: pw.Alignment.centerRight,
+                child: pw.Text(slotText(HorizontalSlot.right), style: style),
+              ),
+            ),
+          ],
         ),
       );
     }
 
     pw.Widget? buildWatermarkOverlay(PdfPageFormat format) {
+      if (logoAsWatermark) {
+        return pw.Center(
+          child: pw.Opacity(
+            opacity: 0.14,
+            child: pw.Image(
+              pw.MemoryImage(logoBytes),
+              width: format.width * 0.65,
+              fit: pw.BoxFit.contain,
+            ),
+          ),
+        );
+      }
       if (wmText.isEmpty) return null;
       final wmDir = BidiUtils.inferDirection(wmText);
       return pw.Center(
@@ -164,7 +249,7 @@ class PdfExportService {
 
       final pageDecoration = fmt.addPageBorder
           ? pw.BoxDecoration(
-              border: pw.Border.all(color: headingColor, width: 1.5),
+              border: pw.Border.all(color: borderColor, width: 1.5),
             )
           : null;
       final wmWidget = buildWatermarkOverlay(pageFormat);
@@ -621,6 +706,18 @@ class PdfExportService {
     return file;
   }
 
+  /// Prepares a faint semi-transparent PNG copy of the user's custom logo to
+  /// embed as a behind-text Word watermark.
+  Future<Uint8List?> prepareLogoWatermarkPng(String logoPath) async {
+    if (logoPath.isEmpty || !File(logoPath).existsSync()) return null;
+    try {
+      final bytes = await File(logoPath).readAsBytes();
+      return compute(_fadeLogoForWatermarkIsolate, bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Renders a single large diagonal faint-gray transparent PNG watermark using
   /// bundled Amiri-Bold.ttf (100% proper Arabic shaping + English) so Microsoft
   /// Word Android, Word Desktop, Google Docs, and WPS all display it cleanly!
@@ -732,6 +829,28 @@ Uint8List _makeWatermarkTransparentIsolate(Uint8List pngBytes) {
         final alpha = (strength * 58).round().clamp(0, 62);
         out.setPixelRgba(x, y, 125, 130, 138, alpha);
       }
+    }
+  }
+  return Uint8List.fromList(img.encodePng(out));
+}
+
+Uint8List _fadeLogoForWatermarkIsolate(Uint8List rawBytes) {
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) return rawBytes;
+  final resized = decoded.width > 900
+      ? img.copyResize(decoded, width: 900)
+      : decoded;
+  final out = img.Image(
+    width: resized.width,
+    height: resized.height,
+    numChannels: 4,
+  );
+  for (int y = 0; y < resized.height; y++) {
+    for (int x = 0; x < resized.width; x++) {
+      final p = resized.getPixel(x, y);
+      final origA = resized.numChannels >= 4 ? p.a.toDouble() : 255.0;
+      final newA = (origA * 0.16).round().clamp(0, 50);
+      out.setPixelRgba(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt(), newA);
     }
   }
   return Uint8List.fromList(img.encodePng(out));

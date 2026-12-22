@@ -10,6 +10,10 @@ enum PageOrientationOption { portrait, landscape }
 
 enum PageHeaderMode { none, firstPageOnly, allPages }
 
+enum HorizontalSlot { left, center, right }
+
+enum CustomLogoPlacement { none, topRight, topCenter, topLeft, watermark }
+
 extension PaperSizeDimensions on PaperSizeOption {
   /// Returns `(widthMm, heightMm)` in portrait orientation.
   (double, double) get portraitMm => switch (this) {
@@ -40,7 +44,13 @@ class ExportFormattingOptions {
     this.arabicFontFamily = 'Arial',
     this.styleHeadingsColorUnderline = true,
     this.headingColorHex = '0F4C5C',
+    this.pageBorderColorHex = '0F4C5C',
     this.watermarkText = '',
+    this.customLogoPath = '',
+    this.customLogoPlacement = CustomLogoPlacement.none,
+    this.footerAlignment = HorizontalSlot.left,
+    this.pageNumberAlignment = HorizontalSlot.center,
+    this.dateTimeAlignment = HorizontalSlot.right,
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
@@ -77,7 +87,13 @@ class ExportFormattingOptions {
   final String arabicFontFamily;
   final bool styleHeadingsColorUnderline;
   final String headingColorHex;
+  final String pageBorderColorHex;
   final String watermarkText;
+  final String customLogoPath;
+  final CustomLogoPlacement customLogoPlacement;
+  final HorizontalSlot footerAlignment;
+  final HorizontalSlot pageNumberAlignment;
+  final HorizontalSlot dateTimeAlignment;
   final bool autoNumberPages;
   final ParagraphListStyle paragraphListStyle;
   final bool addPageBorder;
@@ -103,7 +119,13 @@ class ExportFormattingOptions {
     String? arabicFontFamily,
     bool? styleHeadingsColorUnderline,
     String? headingColorHex,
+    String? pageBorderColorHex,
     String? watermarkText,
+    String? customLogoPath,
+    CustomLogoPlacement? customLogoPlacement,
+    HorizontalSlot? footerAlignment,
+    HorizontalSlot? pageNumberAlignment,
+    HorizontalSlot? dateTimeAlignment,
     bool? autoNumberPages,
     ParagraphListStyle? paragraphListStyle,
     bool? addPageBorder,
@@ -122,7 +144,13 @@ class ExportFormattingOptions {
       styleHeadingsColorUnderline:
           styleHeadingsColorUnderline ?? this.styleHeadingsColorUnderline,
       headingColorHex: headingColorHex ?? this.headingColorHex,
+      pageBorderColorHex: pageBorderColorHex ?? this.pageBorderColorHex,
       watermarkText: watermarkText ?? this.watermarkText,
+      customLogoPath: customLogoPath ?? this.customLogoPath,
+      customLogoPlacement: customLogoPlacement ?? this.customLogoPlacement,
+      footerAlignment: footerAlignment ?? this.footerAlignment,
+      pageNumberAlignment: pageNumberAlignment ?? this.pageNumberAlignment,
+      dateTimeAlignment: dateTimeAlignment ?? this.dateTimeAlignment,
       autoNumberPages: autoNumberPages ?? this.autoNumberPages,
       paragraphListStyle: paragraphListStyle ?? this.paragraphListStyle,
       addPageBorder: addPageBorder ?? this.addPageBorder,
@@ -143,7 +171,13 @@ class ExportFormattingOptions {
         'arabicFontFamily': arabicFontFamily,
         'styleHeadingsColorUnderline': styleHeadingsColorUnderline,
         'headingColorHex': headingColorHex,
+        'pageBorderColorHex': pageBorderColorHex,
         'watermarkText': watermarkText,
+        'customLogoPath': customLogoPath,
+        'customLogoPlacement': customLogoPlacement.name,
+        'footerAlignment': footerAlignment.name,
+        'pageNumberAlignment': pageNumberAlignment.name,
+        'dateTimeAlignment': dateTimeAlignment.name,
         'autoNumberPages': autoNumberPages,
         'paragraphListStyle': paragraphListStyle.name,
         'addPageBorder': addPageBorder,
@@ -173,7 +207,25 @@ class ExportFormattingOptions {
       arabicFontFamily: (json['arabicFontFamily'] as String?) ?? 'Arial',
       styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] != false,
       headingColorHex: (json['headingColorHex'] as String?) ?? '0F4C5C',
+      pageBorderColorHex: (json['pageBorderColorHex'] as String?) ?? '0F4C5C',
       watermarkText: (json['watermarkText'] as String?) ?? '',
+      customLogoPath: (json['customLogoPath'] as String?) ?? '',
+      customLogoPlacement: CustomLogoPlacement.values.firstWhere(
+        (e) => e.name == json['customLogoPlacement'],
+        orElse: () => CustomLogoPlacement.none,
+      ),
+      footerAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['footerAlignment'],
+        orElse: () => HorizontalSlot.left,
+      ),
+      pageNumberAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['pageNumberAlignment'],
+        orElse: () => HorizontalSlot.center,
+      ),
+      dateTimeAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['dateTimeAlignment'],
+        orElse: () => HorizontalSlot.right,
+      ),
       autoNumberPages: json['autoNumberPages'] == true,
       paragraphListStyle: ParagraphListStyle.values.firstWhere(
         (e) => e.name == json['paragraphListStyle'],
