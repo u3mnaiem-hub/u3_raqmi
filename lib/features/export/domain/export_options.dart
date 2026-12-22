@@ -40,6 +40,8 @@ class ExportFormattingOptions {
     this.footerHeightMm = 10.0,
     this.headerMode = PageHeaderMode.none,
     this.headerText = '',
+    this.headerRightText = '',
+    this.headerLeftText = '',
     this.includeSourceImages = true,
     this.arabicFontFamily = 'Arial',
     this.styleHeadingsColorUnderline = true,
@@ -48,6 +50,8 @@ class ExportFormattingOptions {
     this.watermarkText = '',
     this.customLogoPath = '',
     this.customLogoPlacement = CustomLogoPlacement.none,
+    this.headerLogoSizeMm = 16.0,
+    this.allowHeaderLogoOverflow = true,
     this.footerAlignment = HorizontalSlot.left,
     this.pageNumberAlignment = HorizontalSlot.center,
     this.dateTimeAlignment = HorizontalSlot.left,
@@ -56,7 +60,20 @@ class ExportFormattingOptions {
     this.addPageBorder = false,
     this.includeDateTimeFooter = false,
     this.customFooterWebsite = '',
+    this.footerWebsiteAlignment = HorizontalSlot.center,
+    this.footerRightText = '',
+    this.footerCenterText = '',
+    this.footerLeftText = '',
     this.includeFooterQrCode = false,
+    this.footerQrImagePath = '',
+    this.footerQrAlignment = HorizontalSlot.right,
+    this.footerQrSizeMm = 14.0,
+    this.allowFooterQrOverflow = true,
+    this.includeCoverPage = false,
+    this.coverImagePath = '',
+    this.coverImageFullPage = true,
+    this.coverTitle = '',
+    this.coverSubtitle = '',
   });
 
   static const List<String> supportedArabicFonts = [
@@ -84,7 +101,9 @@ class ExportFormattingOptions {
   final double marginMm;
   final double footerHeightMm;
   final PageHeaderMode headerMode;
-  final String headerText;
+  final String headerText; // Center header text (kept as headerText for compatibility)
+  final String headerRightText;
+  final String headerLeftText;
   final bool includeSourceImages;
   final String arabicFontFamily;
   final bool styleHeadingsColorUnderline;
@@ -93,6 +112,8 @@ class ExportFormattingOptions {
   final String watermarkText;
   final String customLogoPath;
   final CustomLogoPlacement customLogoPlacement;
+  final double headerLogoSizeMm;
+  final bool allowHeaderLogoOverflow;
   final HorizontalSlot footerAlignment;
   final HorizontalSlot pageNumberAlignment;
   final HorizontalSlot dateTimeAlignment;
@@ -101,17 +122,65 @@ class ExportFormattingOptions {
   final bool addPageBorder;
   final bool includeDateTimeFooter;
   final String customFooterWebsite;
+  final HorizontalSlot footerWebsiteAlignment;
+  final String footerRightText;
+  final String footerCenterText;
+  final String footerLeftText;
   final bool includeFooterQrCode;
+  final String footerQrImagePath;
+  final HorizontalSlot footerQrAlignment;
+  final double footerQrSizeMm;
+  final bool allowFooterQrOverflow;
+  final bool includeCoverPage;
+  final String coverImagePath;
+  final bool coverImageFullPage;
+  final String coverTitle;
+  final String coverSubtitle;
+
+  bool get hasAnyHeaderText =>
+      headerMode != PageHeaderMode.none &&
+      (headerText.trim().isNotEmpty ||
+          headerRightText.trim().isNotEmpty ||
+          headerLeftText.trim().isNotEmpty);
+
+  bool get hasHeaderLogo =>
+      customLogoPath.trim().isNotEmpty &&
+      (customLogoPlacement == CustomLogoPlacement.topRight ||
+          customLogoPlacement == CustomLogoPlacement.topCenter ||
+          customLogoPlacement == CustomLogoPlacement.topLeft);
+
+  /// Downward overflow past the header area is allowed ONLY when the logo is centered.
+  bool get isHeaderLogoOverflowActive =>
+      hasHeaderLogo &&
+      customLogoPlacement == CustomLogoPlacement.topCenter &&
+      allowHeaderLogoOverflow &&
+      headerLogoSizeMm > 16.0;
 
   bool get hasCustomFooterWebsite => customFooterWebsite.trim().isNotEmpty;
-  bool get hasFooterQrCode => includeFooterQrCode && hasCustomFooterWebsite;
+  bool get hasFooterQrImage => footerQrImagePath.trim().isNotEmpty;
+  bool get hasFooterQrCode =>
+      (includeFooterQrCode && hasCustomFooterWebsite) || hasFooterQrImage;
+
+  bool get isFooterQrOverflowActive =>
+      hasFooterQrCode && allowFooterQrOverflow && footerQrSizeMm > 12.0;
+
+  bool get hasAnyCustomFooterText =>
+      footerRightText.trim().isNotEmpty ||
+      footerCenterText.trim().isNotEmpty ||
+      footerLeftText.trim().isNotEmpty;
+
+  bool get hasCoverContent =>
+      includeCoverPage &&
+      (coverImagePath.trim().isNotEmpty ||
+          coverTitle.trim().isNotEmpty ||
+          coverSubtitle.trim().isNotEmpty);
 
   /// Gentle footer height — never bloats the page or breaks layout.
   double get effectiveFooterHeightMm {
-    if (hasFooterQrCode) {
+    if (hasFooterQrCode && !isFooterQrOverflowActive) {
       return footerHeightMm < 15.0 ? 15.0 : footerHeightMm;
     }
-    if (hasCustomFooterWebsite) {
+    if (hasCustomFooterWebsite || hasAnyCustomFooterText) {
       return footerHeightMm < 12.0 ? 12.0 : footerHeightMm;
     }
     return footerHeightMm;
@@ -119,7 +188,7 @@ class ExportFormattingOptions {
 
   /// Preserves page margins closely so original layout stays intact.
   double get effectiveBottomMarginMm {
-    if (hasFooterQrCode) {
+    if (hasFooterQrCode && !isFooterQrOverflowActive) {
       return marginMm < 18.0 ? 18.0 : marginMm;
     }
     return marginMm;
@@ -133,6 +202,234 @@ class ExportFormattingOptions {
     return orientation == PageOrientationOption.landscape ? (h, w) : (w, h);
   }
 
+  String headerTextForSlot(HorizontalSlot slot) => switch (slot) {
+        HorizontalSlot.right => headerRightText.trim(),
+        HorizontalSlot.center => headerText.trim(),
+        HorizontalSlot.left => headerLeftText.trim(),
+      };
+
+  String footerTextForSlot(HorizontalSlot slot) => switch (slot) {
+        HorizontalSlot.right => footerRightText.trim(),
+        HorizontalSlot.center => footerCenterText.trim(),
+        HorizontalSlot.left => footerLeftText.trim(),
+      };
+
+  /// Analyzes all Header & Footer slots, Logo/QR overflow rules, and Cover Page
+  /// readiness so the user gets a clear reminder of what is available vs
+  /// unavailable when configuring or saving a favorite formatting preset.
+  FormattingAvailabilityReport buildAvailabilityReport({required bool isAr}) {
+    final headerSlots = <HorizontalSlot, List<String>>{
+      HorizontalSlot.right: [],
+      HorizontalSlot.center: [],
+      HorizontalSlot.left: [],
+    };
+    final footerSlots = <HorizontalSlot, List<String>>{
+      HorizontalSlot.right: [],
+      HorizontalSlot.center: [],
+      HorizontalSlot.left: [],
+    };
+
+    if (headerMode != PageHeaderMode.none) {
+      if (headerRightText.trim().isNotEmpty) {
+        headerSlots[HorizontalSlot.right]!.add(isAr ? 'نص مخصص' : 'Custom text');
+      }
+      if (headerText.trim().isNotEmpty) {
+        headerSlots[HorizontalSlot.center]!.add(isAr ? 'نص مخصص' : 'Custom text');
+      }
+      if (headerLeftText.trim().isNotEmpty) {
+        headerSlots[HorizontalSlot.left]!.add(isAr ? 'نص مخصص' : 'Custom text');
+      }
+    }
+    if (includeDateTimeFooter) {
+      headerSlots[dateTimeAlignment]!
+          .add(isAr ? 'التاريخ والوقت' : 'Date & Time');
+    }
+    if (hasHeaderLogo) {
+      final logoSlot = switch (customLogoPlacement) {
+        CustomLogoPlacement.topRight => HorizontalSlot.right,
+        CustomLogoPlacement.topLeft => HorizontalSlot.left,
+        _ => HorizontalSlot.center,
+      };
+      final overflowTag = isHeaderLogoOverflowActive
+          ? (isAr ? ' (متجاوز لأسفل الهيدر)' : ' (overflows downward)')
+          : '';
+      headerSlots[logoSlot]!.add(
+        (isAr ? 'لوجو ${headerLogoSizeMm.round()}مم' : 'Logo ${headerLogoSizeMm.round()}mm') +
+            overflowTag,
+      );
+    }
+
+    if (footerRightText.trim().isNotEmpty) {
+      footerSlots[HorizontalSlot.right]!.add(isAr ? 'نص مخصص' : 'Custom text');
+    }
+    if (footerCenterText.trim().isNotEmpty) {
+      footerSlots[HorizontalSlot.center]!.add(isAr ? 'نص مخصص' : 'Custom text');
+    }
+    if (footerLeftText.trim().isNotEmpty) {
+      footerSlots[HorizontalSlot.left]!.add(isAr ? 'نص مخصص' : 'Custom text');
+    }
+    if (hasCustomFooterWebsite) {
+      footerSlots[footerWebsiteAlignment]!
+          .add(isAr ? 'موقع إلكتروني' : 'Website URL');
+    }
+    if (autoNumberPages) {
+      footerSlots[pageNumberAlignment]!
+          .add(isAr ? 'رقم الصفحة' : 'Page number');
+    }
+    if (hasFooterQrCode) {
+      final qrSource = hasFooterQrImage
+          ? (isAr ? 'صورة QR' : 'QR image')
+          : 'QR';
+      final overflowTag = isFooterQrOverflowActive
+          ? (isAr ? ' (متجاوز لأعلى الفوتر)' : ' (overflows upward)')
+          : '';
+      footerSlots[footerQrAlignment]!.add(
+        '$qrSource ${footerQrSizeMm.round()}${isAr ? 'مم' : 'mm'}$overflowTag',
+      );
+    }
+
+    final available = <String>[];
+    final unavailable = <String>[];
+
+    String slotName(HorizontalSlot s) => switch (s) {
+          HorizontalSlot.right => isAr ? 'اليمين' : 'Right',
+          HorizontalSlot.center => isAr ? 'المنتصف' : 'Center',
+          HorizontalSlot.left => isAr ? 'اليسار' : 'Left',
+        };
+
+    // Header availability summary
+    final emptyHdr = HorizontalSlot.values
+        .where((s) => headerSlots[s]!.isEmpty)
+        .map(slotName)
+        .toList();
+    if (emptyHdr.isNotEmpty) {
+      available.add(
+        isAr
+            ? 'خانات الهيدر المتاحة (فارغة): ${emptyHdr.join('، ')}'
+            : 'Available (empty) header slots: ${emptyHdr.join(', ')}',
+      );
+    } else {
+      unavailable.add(
+        isAr
+            ? 'جميع خانات الهيدر (يمين / منتصف / يسار) مشغولة حالياً'
+            : 'All header slots (Right / Center / Left) are currently occupied',
+      );
+    }
+
+    // Footer availability summary
+    final emptyFtr = HorizontalSlot.values
+        .where((s) => footerSlots[s]!.isEmpty)
+        .map(slotName)
+        .toList();
+    if (emptyFtr.isNotEmpty) {
+      available.add(
+        isAr
+            ? 'خانات الفوتر المتاحة (فارغة): ${emptyFtr.join('، ')}'
+            : 'Available (empty) footer slots: ${emptyFtr.join(', ')}',
+      );
+    } else {
+      unavailable.add(
+        isAr
+            ? 'جميع خانات الفوتر (يمين / منتصف / يسار) مشغولة حالياً'
+            : 'All footer slots (Right / Center / Left) are currently occupied',
+      );
+    }
+
+    // Logo downward overflow availability rule
+    if (hasHeaderLogo) {
+      if (customLogoPlacement == CustomLogoPlacement.topCenter) {
+        available.add(
+          allowHeaderLogoOverflow
+              ? (isAr
+                  ? 'تجاوز اللوجو لأسفل الهيدر متاح ومفعّل (لأنه في المنتصف — ${headerLogoSizeMm.round()} مم)'
+                  : 'Downward logo overflow is available & active (centered — ${headerLogoSizeMm.round()} mm)')
+              : (isAr
+                  ? 'تجاوز اللوجو لأسفل الهيدر متاح (في المنتصف) ويمكنك تفعيله عند الحاجة'
+                  : 'Downward logo overflow is available (centered) if you enable it'),
+        );
+      } else {
+        unavailable.add(
+          isAr
+              ? 'تجاوز حجم اللوجو لأسفل الهيدر غير متاح عند وضعه في ${slotName(customLogoPlacement == CustomLogoPlacement.topRight ? HorizontalSlot.right : HorizontalSlot.left)} — متاح فقط عند اختيار "أعلى منتصف"'
+              : 'Downward logo overflow is unavailable on Left/Right — available only when placed at Top Center',
+        );
+      }
+    }
+
+    // Footer QR availability rules
+    if (includeFooterQrCode && !hasCustomFooterWebsite && !hasFooterQrImage) {
+      unavailable.add(
+        isAr
+            ? 'QR Code مفعّل لكنه غير متاح حالياً: أضف رابط موقع أو اختر صورة QR'
+            : 'QR Code is ON but unavailable: enter a website URL or pick a QR image',
+      );
+    } else if (hasFooterQrCode) {
+      if (smartReflowLayout) {
+        available.add(
+          isFooterQrOverflowActive
+              ? (isAr
+                  ? 'تجاوز QR Code لأعلى الفوتر متاح (${slotName(footerQrAlignment)} — ${footerQrSizeMm.round()} مم) ويتقلص تلقائياً في الصفحات المزدحمة'
+                  : 'Upward QR overflow is available (${slotName(footerQrAlignment)} — ${footerQrSizeMm.round()} mm) and auto-fits on dense pages')
+              : (isAr
+                  ? 'QR Code مفعّل داخل الفوتر (${slotName(footerQrAlignment)})'
+                  : 'QR Code active inside footer (${slotName(footerQrAlignment)})'),
+        );
+      } else {
+        unavailable.add(
+          isAr
+              ? 'تجاوز QR Code لأعلى الفوتر غير متاح في وضع "الصفحة الأصلية" حفاظاً على التنسيق الأصلي'
+              : 'Upward QR overflow is unavailable in Original Layout mode to protect layout',
+        );
+      }
+    }
+
+    // Cover page availability
+    if (includeCoverPage) {
+      if (hasCoverContent) {
+        available.add(
+          coverImagePath.trim().isNotEmpty && coverImageFullPage
+              ? (isAr
+                  ? 'صفحة البداية (غلاف مخصص بصورة كامل الصفحة) جاهزة ومتاحة'
+                  : 'Custom cover page (full-page image) is ready')
+              : (isAr
+                  ? 'صفحة البداية (غلاف مخصص) جاهزة ومتاحة'
+                  : 'Custom cover page is ready'),
+        );
+      } else {
+        unavailable.add(
+          isAr
+              ? 'صفحة البداية (الغلاف) مفعّلة ولكن لم يتم اختيار صورة أو عنوان بعد'
+              : 'Cover page is enabled but has no image or title yet',
+        );
+      }
+    }
+
+    // Multi-item stacking reminders per slot
+    for (final s in HorizontalSlot.values) {
+      if (headerSlots[s]!.length >= 2) {
+        unavailable.add(
+          isAr
+              ? 'تنبيه: خانة الهيدر (${slotName(s)}) تحتوي على أكثر من عنصر (${headerSlots[s]!.join(' + ')})'
+              : 'Note: Header ${slotName(s)} has multiple stacked items (${headerSlots[s]!.join(' + ')})',
+        );
+      }
+      if (footerSlots[s]!.length >= 2) {
+        unavailable.add(
+          isAr
+              ? 'تنبيه: خانة الفوتر (${slotName(s)}) تحتوي على أكثر من عنصر (${footerSlots[s]!.join(' + ')})'
+              : 'Note: Footer ${slotName(s)} has multiple stacked items (${footerSlots[s]!.join(' + ')})',
+        );
+      }
+    }
+
+    return FormattingAvailabilityReport(
+      headerSlots: headerSlots,
+      footerSlots: footerSlots,
+      availableNotes: available,
+      unavailableNotes: unavailable,
+    );
+  }
+
   ExportFormattingOptions copyWith({
     bool? smartReflowLayout,
     PaperSizeOption? paperSize,
@@ -141,6 +438,8 @@ class ExportFormattingOptions {
     double? footerHeightMm,
     PageHeaderMode? headerMode,
     String? headerText,
+    String? headerRightText,
+    String? headerLeftText,
     bool? includeSourceImages,
     String? arabicFontFamily,
     bool? styleHeadingsColorUnderline,
@@ -149,6 +448,8 @@ class ExportFormattingOptions {
     String? watermarkText,
     String? customLogoPath,
     CustomLogoPlacement? customLogoPlacement,
+    double? headerLogoSizeMm,
+    bool? allowHeaderLogoOverflow,
     HorizontalSlot? footerAlignment,
     HorizontalSlot? pageNumberAlignment,
     HorizontalSlot? dateTimeAlignment,
@@ -157,7 +458,20 @@ class ExportFormattingOptions {
     bool? addPageBorder,
     bool? includeDateTimeFooter,
     String? customFooterWebsite,
+    HorizontalSlot? footerWebsiteAlignment,
+    String? footerRightText,
+    String? footerCenterText,
+    String? footerLeftText,
     bool? includeFooterQrCode,
+    String? footerQrImagePath,
+    HorizontalSlot? footerQrAlignment,
+    double? footerQrSizeMm,
+    bool? allowFooterQrOverflow,
+    bool? includeCoverPage,
+    String? coverImagePath,
+    bool? coverImageFullPage,
+    String? coverTitle,
+    String? coverSubtitle,
   }) {
     return ExportFormattingOptions(
       smartReflowLayout: smartReflowLayout ?? this.smartReflowLayout,
@@ -167,6 +481,8 @@ class ExportFormattingOptions {
       footerHeightMm: footerHeightMm ?? this.footerHeightMm,
       headerMode: headerMode ?? this.headerMode,
       headerText: headerText ?? this.headerText,
+      headerRightText: headerRightText ?? this.headerRightText,
+      headerLeftText: headerLeftText ?? this.headerLeftText,
       includeSourceImages: includeSourceImages ?? this.includeSourceImages,
       arabicFontFamily: arabicFontFamily ?? this.arabicFontFamily,
       styleHeadingsColorUnderline:
@@ -176,6 +492,9 @@ class ExportFormattingOptions {
       watermarkText: watermarkText ?? this.watermarkText,
       customLogoPath: customLogoPath ?? this.customLogoPath,
       customLogoPlacement: customLogoPlacement ?? this.customLogoPlacement,
+      headerLogoSizeMm: headerLogoSizeMm ?? this.headerLogoSizeMm,
+      allowHeaderLogoOverflow:
+          allowHeaderLogoOverflow ?? this.allowHeaderLogoOverflow,
       footerAlignment: footerAlignment ?? this.footerAlignment,
       pageNumberAlignment: pageNumberAlignment ?? this.pageNumberAlignment,
       dateTimeAlignment: dateTimeAlignment ?? this.dateTimeAlignment,
@@ -185,7 +504,22 @@ class ExportFormattingOptions {
       includeDateTimeFooter:
           includeDateTimeFooter ?? this.includeDateTimeFooter,
       customFooterWebsite: customFooterWebsite ?? this.customFooterWebsite,
+      footerWebsiteAlignment:
+          footerWebsiteAlignment ?? this.footerWebsiteAlignment,
+      footerRightText: footerRightText ?? this.footerRightText,
+      footerCenterText: footerCenterText ?? this.footerCenterText,
+      footerLeftText: footerLeftText ?? this.footerLeftText,
       includeFooterQrCode: includeFooterQrCode ?? this.includeFooterQrCode,
+      footerQrImagePath: footerQrImagePath ?? this.footerQrImagePath,
+      footerQrAlignment: footerQrAlignment ?? this.footerQrAlignment,
+      footerQrSizeMm: footerQrSizeMm ?? this.footerQrSizeMm,
+      allowFooterQrOverflow:
+          allowFooterQrOverflow ?? this.allowFooterQrOverflow,
+      includeCoverPage: includeCoverPage ?? this.includeCoverPage,
+      coverImagePath: coverImagePath ?? this.coverImagePath,
+      coverImageFullPage: coverImageFullPage ?? this.coverImageFullPage,
+      coverTitle: coverTitle ?? this.coverTitle,
+      coverSubtitle: coverSubtitle ?? this.coverSubtitle,
     );
   }
 
@@ -197,6 +531,8 @@ class ExportFormattingOptions {
         'footerHeightMm': footerHeightMm,
         'headerMode': headerMode.name,
         'headerText': headerText,
+        'headerRightText': headerRightText,
+        'headerLeftText': headerLeftText,
         'includeSourceImages': includeSourceImages,
         'arabicFontFamily': arabicFontFamily,
         'styleHeadingsColorUnderline': styleHeadingsColorUnderline,
@@ -205,6 +541,8 @@ class ExportFormattingOptions {
         'watermarkText': watermarkText,
         'customLogoPath': customLogoPath,
         'customLogoPlacement': customLogoPlacement.name,
+        'headerLogoSizeMm': headerLogoSizeMm,
+        'allowHeaderLogoOverflow': allowHeaderLogoOverflow,
         'footerAlignment': footerAlignment.name,
         'pageNumberAlignment': pageNumberAlignment.name,
         'dateTimeAlignment': dateTimeAlignment.name,
@@ -213,7 +551,20 @@ class ExportFormattingOptions {
         'addPageBorder': addPageBorder,
         'includeDateTimeFooter': includeDateTimeFooter,
         'customFooterWebsite': customFooterWebsite,
+        'footerWebsiteAlignment': footerWebsiteAlignment.name,
+        'footerRightText': footerRightText,
+        'footerCenterText': footerCenterText,
+        'footerLeftText': footerLeftText,
         'includeFooterQrCode': includeFooterQrCode,
+        'footerQrImagePath': footerQrImagePath,
+        'footerQrAlignment': footerQrAlignment.name,
+        'footerQrSizeMm': footerQrSizeMm,
+        'allowFooterQrOverflow': allowFooterQrOverflow,
+        'includeCoverPage': includeCoverPage,
+        'coverImagePath': coverImagePath,
+        'coverImageFullPage': coverImageFullPage,
+        'coverTitle': coverTitle,
+        'coverSubtitle': coverSubtitle,
         'mandatoryFooterText': mandatoryFooterText,
       };
 
@@ -235,6 +586,8 @@ class ExportFormattingOptions {
         orElse: () => PageHeaderMode.none,
       ),
       headerText: (json['headerText'] as String?) ?? '',
+      headerRightText: (json['headerRightText'] as String?) ?? '',
+      headerLeftText: (json['headerLeftText'] as String?) ?? '',
       includeSourceImages: json['includeSourceImages'] != false,
       arabicFontFamily: (json['arabicFontFamily'] as String?) ?? 'Arial',
       styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] != false,
@@ -246,6 +599,8 @@ class ExportFormattingOptions {
         (e) => e.name == json['customLogoPlacement'],
         orElse: () => CustomLogoPlacement.none,
       ),
+      headerLogoSizeMm: (json['headerLogoSizeMm'] as num?)?.toDouble() ?? 16.0,
+      allowHeaderLogoOverflow: json['allowHeaderLogoOverflow'] != false,
       footerAlignment: HorizontalSlot.values.firstWhere(
         (e) => e.name == json['footerAlignment'],
         orElse: () => HorizontalSlot.left,
@@ -266,9 +621,42 @@ class ExportFormattingOptions {
       addPageBorder: json['addPageBorder'] == true,
       includeDateTimeFooter: json['includeDateTimeFooter'] == true,
       customFooterWebsite: (json['customFooterWebsite'] as String?) ?? '',
+      footerWebsiteAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['footerWebsiteAlignment'],
+        orElse: () => HorizontalSlot.center,
+      ),
+      footerRightText: (json['footerRightText'] as String?) ?? '',
+      footerCenterText: (json['footerCenterText'] as String?) ?? '',
+      footerLeftText: (json['footerLeftText'] as String?) ?? '',
       includeFooterQrCode: json['includeFooterQrCode'] == true,
+      footerQrImagePath: (json['footerQrImagePath'] as String?) ?? '',
+      footerQrAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['footerQrAlignment'],
+        orElse: () => HorizontalSlot.right,
+      ),
+      footerQrSizeMm: (json['footerQrSizeMm'] as num?)?.toDouble() ?? 14.0,
+      allowFooterQrOverflow: json['allowFooterQrOverflow'] != false,
+      includeCoverPage: json['includeCoverPage'] == true,
+      coverImagePath: (json['coverImagePath'] as String?) ?? '',
+      coverImageFullPage: json['coverImageFullPage'] != false,
+      coverTitle: (json['coverTitle'] as String?) ?? '',
+      coverSubtitle: (json['coverSubtitle'] as String?) ?? '',
     );
   }
+}
+
+class FormattingAvailabilityReport {
+  const FormattingAvailabilityReport({
+    required this.headerSlots,
+    required this.footerSlots,
+    required this.availableNotes,
+    required this.unavailableNotes,
+  });
+
+  final Map<HorizontalSlot, List<String>> headerSlots;
+  final Map<HorizontalSlot, List<String>> footerSlots;
+  final List<String> availableNotes;
+  final List<String> unavailableNotes;
 }
 
 class ExportOptions {

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:image/image.dart' as img;
 import 'package:intl/intl.dart';
 
 import '../../../core/utils/bidi_utils.dart';
@@ -63,6 +64,23 @@ class DartDocxFallback {
     return raw.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   }
 
+  String _imageExt(Uint8List bytes) {
+    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+      return 'jpg';
+    }
+    return 'png';
+  }
+
+  double _imageAspectRatio(Uint8List bytes, {double fallback = 1.6}) {
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+        return (decoded.width / decoded.height).clamp(0.35, 4.5);
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
   Uint8List generateMinimalDocx({
     required String documentTitle,
     required List<PageLayout> pages,
@@ -70,6 +88,7 @@ class DartDocxFallback {
     Uint8List? watermarkPngBytes,
     Uint8List? headerLogoPngBytes,
     Uint8List? footerQrPngBytes,
+    Uint8List? coverImageBytes,
   }) {
     final archive = Archive();
     final fmt = options.formatting;
@@ -77,13 +96,16 @@ class DartDocxFallback {
     final hasExistingPageNumbers = pages.any(
       (p) => p.blocks.any((b) => b.type == BlockType.pageNumber),
     );
-    final hasHeaderText =
-        fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
+    final hasHeaderText = fmt.hasAnyHeaderText;
     final hasHeaderLogo = headerLogoPngBytes != null &&
         headerLogoPngBytes.isNotEmpty &&
         (fmt.customLogoPlacement == CustomLogoPlacement.topRight ||
             fmt.customLogoPlacement == CustomLogoPlacement.topCenter ||
             fmt.customLogoPlacement == CustomLogoPlacement.topLeft);
+    final headerLogoOverflow = hasHeaderLogo &&
+        fmt.customLogoPlacement == CustomLogoPlacement.topCenter &&
+        fmt.allowHeaderLogoOverflow &&
+        fmt.headerLogoSizeMm > 16.0;
     final hasLogoWatermark = watermarkPngBytes != null &&
         watermarkPngBytes.isNotEmpty &&
         fmt.customLogoPlacement == CustomLogoPlacement.watermark;
@@ -93,23 +115,45 @@ class DartDocxFallback {
         watermarkPngBytes != null &&
         watermarkPngBytes.isNotEmpty;
     final hasDateTimeHeader = fmt.includeDateTimeFooter;
-    // Layout-safety guard: omit QR if page is in Original Layout mode or too dense
-    // so it NEVER overflows or ruins the original page layout!
+    // Layout-safety guard: allow QR upward overflow only in Smart Reflow on non-dense pages
+    // so it NEVER collides with body text or ruins the original page layout!
     final anyPageTooDense = pages.any((p) {
       final lineCount = p.blocks.fold<int>(0, (sum, b) => sum + b.lines.length);
       final reachesVeryBottom = p.blocks.any((b) => b.box.bottom > 0.89);
       return lineCount > 26 || reachesVeryBottom;
     });
-    final allowQrSafely = fmt.smartReflowLayout && !anyPageTooDense;
-    final hasFooterQr = fmt.hasFooterQrCode &&
-        allowQrSafely &&
-        footerQrPngBytes != null &&
-        footerQrPngBytes.isNotEmpty;
+    final allowQrOverflowSafely = fmt.smartReflowLayout && !anyPageTooDense;
+    final hasFooterQr = footerQrPngBytes != null &&
+        footerQrPngBytes.isNotEmpty &&
+        (fmt.hasFooterQrCode || fmt.hasFooterQrImage);
+    final footerQrOverflow = hasFooterQr &&
+        fmt.allowFooterQrOverflow &&
+        fmt.footerQrSizeMm > 12.0 &&
+        allowQrOverflowSafely;
     final hasHeaderPart =
         hasHeaderText || hasWatermark || hasHeaderLogo || hasDateTimeHeader;
 
+    final hasCoverImage =
+        fmt.includeCoverPage && coverImageBytes != null && coverImageBytes.isNotEmpty;
+    final hasCoverPage = fmt.includeCoverPage &&
+        (hasCoverImage ||
+            fmt.coverTitle.trim().isNotEmpty ||
+            fmt.coverSubtitle.trim().isNotEmpty);
+
     final mediaFiles = <String, Uint8List>{};
     final mediaRelIds = <String, String>{}; // path -> rId
+
+    String? coverImageRelId;
+    double coverAspect = 0.71;
+    if (hasCoverImage) {
+      final coverBytes = coverImageBytes!;
+      final ext = _imageExt(coverBytes);
+      final relTarget = 'media/cover_image.$ext';
+      mediaFiles['word/$relTarget'] = coverBytes;
+      coverImageRelId = 'rIdCoverImg1';
+      mediaRelIds[relTarget] = coverImageRelId;
+      coverAspect = _imageAspectRatio(coverBytes, fallback: 0.71);
+    }
 
     final documentXml = _buildDocumentXml(
       pages: pages,
@@ -117,19 +161,29 @@ class DartDocxFallback {
       hasHeaderText: hasHeaderText || hasHeaderLogo || hasDateTimeHeader,
       hasWatermark: hasWatermark,
       hasFooterQr: hasFooterQr,
+      footerQrOverflow: footerQrOverflow,
+      hasCoverPage: hasCoverPage,
+      coverImageRelId: coverImageRelId,
+      coverImageAspect: coverAspect,
       mediaFiles: mediaFiles,
       mediaRelIds: mediaRelIds,
     );
+
+    final hasJpgMedia = mediaFiles.keys.any((k) => k.endsWith('.jpg')) ||
+        (hasHeaderLogo && _imageExt(headerLogoPngBytes!) == 'jpg') ||
+        (hasFooterQr && _imageExt(footerQrPngBytes!) == 'jpg');
 
     archive.addFile(
       _xmlFile(
         '[Content_Types].xml',
         _buildContentTypesXml(
           hasHeader: hasHeaderPart,
+          hasCoverFooter: hasCoverPage,
           hasPngMedia: mediaFiles.isNotEmpty ||
               hasWatermarkPng ||
               hasHeaderLogo ||
               hasFooterQr,
+          hasJpgMedia: hasJpgMedia,
         ),
       ),
     );
@@ -139,22 +193,25 @@ class DartDocxFallback {
         'word/_rels/document.xml.rels',
         _buildDocumentRelsXml(
           hasHeader: hasHeaderPart,
+          hasCoverFooter: hasCoverPage,
           mediaRelIds: mediaRelIds,
         ),
       ),
     );
     if (hasFooterQr) {
+      final qrBytes = footerQrPngBytes!;
+      final qrExt = _imageExt(qrBytes);
       archive.addFile(
         ArchiveFile(
-          'word/media/footer_qr.png',
-          footerQrPngBytes.length,
-          footerQrPngBytes,
+          'word/media/footer_qr.$qrExt',
+          qrBytes.length,
+          qrBytes,
         ),
       );
       archive.addFile(
         _xmlFile(
           'word/_rels/footer1.xml.rels',
-          _buildHeaderRelsXml({'rIdFooterQr': 'media/footer_qr.png'}),
+          _buildHeaderRelsXml({'rIdFooterQr': 'media/footer_qr.$qrExt'}),
         ),
       );
     }
@@ -165,32 +222,46 @@ class DartDocxFallback {
           options: options,
           includeAutoPageNumber: fmt.autoNumberPages && !hasExistingPageNumbers,
           hasFooterQr: hasFooterQr,
+          footerQrOverflow: footerQrOverflow,
         ),
       ),
     );
+    if (hasCoverPage) {
+      archive.addFile(
+        _xmlFile(
+          'word/footer_cover.xml',
+          _buildCoverFooterXml(options),
+        ),
+      );
+    }
     archive.addFile(_xmlFile('word/settings.xml', _settingsXml));
     archive.addFile(_xmlFile('word/styles.xml', _stylesXml));
     if (hasHeaderPart) {
       final hdrRels = <String, String>{};
       if (hasWatermarkPng) {
+        final wmBytes = watermarkPngBytes!;
         archive.addFile(
           ArchiveFile(
             'word/media/watermark.png',
-            watermarkPngBytes.length,
-            watermarkPngBytes,
+            wmBytes.length,
+            wmBytes,
           ),
         );
         hdrRels['rIdWm1'] = 'media/watermark.png';
       }
+      double logoAspect = 1.6;
       if (hasHeaderLogo) {
+        final logoBytes = headerLogoPngBytes!;
+        final logoExt = _imageExt(logoBytes);
+        logoAspect = _imageAspectRatio(logoBytes, fallback: 1.6);
         archive.addFile(
           ArchiveFile(
-            'word/media/header_logo.png',
-            headerLogoPngBytes.length,
-            headerLogoPngBytes,
+            'word/media/header_logo.$logoExt',
+            logoBytes.length,
+            logoBytes,
           ),
         );
-        hdrRels['rIdLogo1'] = 'media/header_logo.png';
+        hdrRels['rIdLogo1'] = 'media/header_logo.$logoExt';
       }
       if (hdrRels.isNotEmpty) {
         archive.addFile(
@@ -207,6 +278,8 @@ class DartDocxFallback {
             options: options,
             includeHeaderText: hasHeaderText,
             includeHeaderLogo: hasHeaderLogo,
+            headerLogoOverflow: headerLogoOverflow,
+            headerLogoAspect: logoAspect,
             includeDateTimeHeader: hasDateTimeHeader,
             includeWatermark: hasWatermark,
             useDrawingMlWatermarkPng: hasWatermarkPng,
@@ -234,14 +307,13 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool includeHeaderText,
     bool includeHeaderLogo = false,
+    bool headerLogoOverflow = false,
+    double headerLogoAspect = 1.6,
     bool includeDateTimeHeader = false,
     required bool includeWatermark,
     bool useDrawingMlWatermarkPng = false,
   }) {
     final fmt = options.formatting;
-    final text = fmt.headerText.trim();
-    final dir = BidiUtils.inferDirection(text);
-    final isRtl = dir == 'rtl';
     final headingColor = fmt.headingColorHex;
     final wm = _esc(fmt.watermarkText.trim());
     final wmFont = _esc(options.arabicFontFamily);
@@ -249,54 +321,148 @@ class DartDocxFallback {
     final wmCx = (wMm * 0.85 * _emuPerMm).round();
     final wmCy = (hMm * 0.85 * _emuPerMm).round();
 
-    final sb = StringBuffer();
-    if (includeDateTimeHeader) {
-      final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
-      final dtJc = switch (fmt.dateTimeAlignment) {
-        HorizontalSlot.right => 'right',
-        HorizontalSlot.center => 'center',
+    final pageWTwips = (wMm * _mmToTwips).round();
+    final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
+    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
+    final sideW = (printableW * 0.30).round();
+    final centerW = printableW - (sideW * 2);
+    final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+
+    final HorizontalSlot? inlineLogoSlot = (includeHeaderLogo && !headerLogoOverflow)
+        ? switch (fmt.customLogoPlacement) {
+            CustomLogoPlacement.topRight => HorizontalSlot.right,
+            CustomLogoPlacement.topLeft => HorizontalSlot.left,
+            _ => HorizontalSlot.center,
+          }
+        : null;
+
+    String buildHeaderCellXml(HorizontalSlot slot) {
+      final cellBuf = StringBuffer();
+      final jc = switch (slot) {
         HorizontalSlot.left => 'left',
+        HorizontalSlot.center => 'center',
+        HorizontalSlot.right => 'right',
       };
-      sb.write(
-        '<w:p><w:pPr><w:jc w:val="$dtJc"/><w:spacing w:before="0" w:after="40"/></w:pPr>'
-        '<w:r><w:rPr>'
-        '<w:rFonts w:ascii="$wmFont" w:hAnsi="$wmFont" w:cs="$wmFont"/>'
-        '<w:color w:val="666666"/><w:sz w:val="16"/><w:szCs w:val="16"/>'
-        '</w:rPr><w:t xml:space="preserve">${_esc(nowStr)}</w:t></w:r></w:p>',
-      );
+
+      if (includeDateTimeHeader && fmt.dateTimeAlignment == slot) {
+        cellBuf.write(
+          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+          '<w:r><w:rPr>'
+          '<w:rFonts w:ascii="$wmFont" w:hAnsi="$wmFont" w:cs="$wmFont"/>'
+          '<w:color w:val="666666"/><w:sz w:val="16"/><w:szCs w:val="16"/>'
+          '</w:rPr><w:t xml:space="preserve">${_esc(nowStr)}</w:t></w:r></w:p>',
+        );
+      }
+
+      if (inlineLogoSlot == slot) {
+        final hMmLogo = fmt.headerLogoSizeMm.clamp(10.0, 18.0);
+        final wMmLogo = (hMmLogo * headerLogoAspect).clamp(10.0, 48.0);
+        final logoCx = (wMmLogo * _emuPerMm).round();
+        final logoCy = (hMmLogo * _emuPerMm).round();
+        cellBuf.write('''
+        <w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0">
+            <wp:extent cx="$logoCx" cy="$logoCy"/>
+            <wp:effectExtent l="0" t="0" r="0" b="0"/>
+            <wp:docPr id="902" name="HeaderLogo"/>
+            <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
+            <a:graphic>
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic>
+                  <pic:nvPicPr><pic:cNvPr id="902" name="header_logo"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:blipFill><a:blip r:embed="rIdLogo1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                  <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$logoCx" cy="$logoCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing></w:r></w:p>''');
+      }
+
+      if (includeHeaderText) {
+        final slotTxt = fmt.headerTextForSlot(slot);
+        if (slotTxt.isNotEmpty) {
+          final dir = BidiUtils.inferDirection(slotTxt);
+          final isRtl = dir == 'rtl';
+          cellBuf.write(
+            '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr>'
+            '${_buildRunsXml(slotTxt, dir, options, 20, isBold: true, isStrike: false, hexColor: headingColor)}'
+            '</w:p>',
+          );
+        }
+      }
+
+      if (cellBuf.isEmpty) {
+        cellBuf.write(
+          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>',
+        );
+      }
+      return cellBuf.toString();
     }
-    if (includeHeaderLogo) {
-      final logoJc = switch (fmt.customLogoPlacement) {
-        CustomLogoPlacement.topRight => 'right',
-        CustomLogoPlacement.topLeft => 'left',
-        _ => 'center',
-      };
-      final logoCx = (26 * _emuPerMm).round();
-      final logoCy = (14 * _emuPerMm).round();
+
+    final sb = StringBuffer();
+    final hasVisibleHeaderContent =
+        includeHeaderText || includeDateTimeHeader || inlineLogoSlot != null;
+    if (hasVisibleHeaderContent) {
       sb.write('''
-  <w:p><w:pPr><w:jc w:val="$logoJc"/></w:pPr><w:r><w:drawing>
-    <wp:inline distT="0" distB="0" distL="0" distR="0">
-      <wp:extent cx="$logoCx" cy="$logoCy"/>
-      <wp:docPr id="902" name="HeaderLogo"/>
-      <a:graphic>
-        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
-          <pic:pic>
-            <pic:nvPicPr><pic:cNvPr id="902" name="header_logo.png"/><pic:cNvPicPr/></pic:nvPicPr>
-            <pic:blipFill><a:blip r:embed="rIdLogo1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
-            <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$logoCx" cy="$logoCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
-          </pic:pic>
-        </a:graphicData>
-      </a:graphic>
-    </wp:inline>
-  </w:drawing></w:r></w:p>''');
+  <w:tbl>
+    <w:tblPr>
+      <w:tblW w:w="$printableW" w:type="dxa"/>
+      <w:tblLayout w:type="fixed"/>
+      <w:tblBorders>
+        <w:top w:val="none"/><w:left w:val="none"/>
+        <w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/>
+        <w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tblGrid>
+      <w:gridCol w:w="$sideW"/>
+      <w:gridCol w:w="$centerW"/>
+      <w:gridCol w:w="$sideW"/>
+    </w:tblGrid>
+    <w:tr>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildHeaderCellXml(HorizontalSlot.left)}</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildHeaderCellXml(HorizontalSlot.center)}</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildHeaderCellXml(HorizontalSlot.right)}</w:tc>
+    </w:tr>
+  </w:tbl>''');
     }
-    if (includeHeaderText && text.isNotEmpty) {
-      sb.write(
-        '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="center"/>'
-        '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/></w:pBdr></w:pPr>'
-        '${_buildRunsXml(text, dir, options, 20, isBold: true, isStrike: false, hexColor: headingColor)}'
-        '</w:p>',
-      );
+
+    // Centered header logo allowed to overflow downward past the header boundary!
+    if (includeHeaderLogo && headerLogoOverflow) {
+      final hMmLogo = fmt.headerLogoSizeMm.clamp(16.0, 45.0);
+      final wMmLogo =
+          (hMmLogo * headerLogoAspect).clamp(14.0, math.max(30.0, wMm * 0.55));
+      final logoCx = (wMmLogo * _emuPerMm).round();
+      final logoCy = (hMmLogo * _emuPerMm).round();
+      final topOffsetEmu = (4.0 * _emuPerMm).round();
+      sb.write('''
+  <w:p>
+    <w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>
+    <w:r>
+      <w:drawing>
+        <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251659264" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">
+          <wp:simplePos x="0" y="0"/>
+          <wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>
+          <wp:positionV relativeFrom="page"><wp:posOffset>$topOffsetEmu</wp:posOffset></wp:positionV>
+          <wp:extent cx="$logoCx" cy="$logoCy"/>
+          <wp:effectExtent l="0" t="0" r="0" b="0"/>
+          <wp:wrapNone/>
+          <wp:docPr id="903" name="HeaderOverflowLogo"/>
+          <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
+          <a:graphic>
+            <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic>
+                <pic:nvPicPr><pic:cNvPr id="903" name="header_logo"/><pic:cNvPicPr/></pic:nvPicPr>
+                <pic:blipFill><a:blip r:embed="rIdLogo1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$logoCx" cy="$logoCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+              </pic:pic>
+            </a:graphicData>
+          </a:graphic>
+        </wp:anchor>
+      </w:drawing>
+    </w:r>
+  </w:p>''');
     }
 
     if (includeWatermark && (useDrawingMlWatermarkPng || wm.isNotEmpty)) {
@@ -360,6 +526,7 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool includeAutoPageNumber,
     bool hasFooterQr = false,
+    bool footerQrOverflow = false,
   }) {
     final fmt = options.formatting;
     final font = _esc(options.arabicFontFamily);
@@ -372,36 +539,20 @@ class DartDocxFallback {
         '</w:rPr>'
         '<w:t xml:space="preserve">${_esc(txt)}</w:t></w:r>';
 
-    String buildSlotXml(HorizontalSlot slot) {
-      final items = <String>[];
-      if (fmt.footerAlignment == slot) {
-        items.add(makeTextRun(ExportFormattingOptions.mandatoryFooterText));
-      }
-      if (includeAutoPageNumber && fmt.pageNumberAlignment == slot) {
-        items.add('<w:fldSimple w:instr="PAGE"/>');
-      }
-      if (items.isEmpty) return '';
-      return items.join(makeTextRun('  |  '));
-    }
+    String buildCellXml(HorizontalSlot slot) {
+      final jc = switch (slot) {
+        HorizontalSlot.left => 'left',
+        HorizontalSlot.center => 'center',
+        HorizontalSlot.right => 'right',
+      };
+      final cellBuf = StringBuffer();
 
-    final leftXml = buildSlotXml(HorizontalSlot.left);
-    final centerTextXml = buildSlotXml(HorizontalSlot.center);
-    final rightXml = buildSlotXml(HorizontalSlot.right);
-
-    final (wMm, _) = fmt.resolvedPageSizeMm;
-    final pageWTwips = (wMm * _mmToTwips).round();
-    final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
-    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
-    final sideW = fmt.hasCustomFooterWebsite
-        ? (printableW * 0.27).round()
-        : (printableW / 3).round();
-    final centerW = printableW - (sideW * 2);
-
-    final centerParagraphs = StringBuffer();
-    if (hasFooterQr) {
-      final qrSizeEmu = 10 * _emuPerMm; // Compact 10mm x 10mm scannable QR
-      centerParagraphs.write('''
-        <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
+      // Inline compact QR inside the chosen footer slot (when not overflowing)
+      if (hasFooterQr && !footerQrOverflow && fmt.footerQrAlignment == slot) {
+        final qrSizeEmu =
+            (fmt.footerQrSizeMm.clamp(10.0, 14.0) * _emuPerMm).round();
+        cellBuf.write('''
+        <w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:drawing>
           <wp:inline distT="0" distB="0" distL="0" distR="0">
             <wp:extent cx="$qrSizeEmu" cy="$qrSizeEmu"/>
             <wp:effectExtent l="0" t="0" r="0" b="0"/>
@@ -410,7 +561,7 @@ class DartDocxFallback {
             <a:graphic>
               <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic>
-                  <pic:nvPicPr><pic:cNvPr id="905" name="footer_qr.png"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:nvPicPr><pic:cNvPr id="905" name="footer_qr"/><pic:cNvPicPr/></pic:nvPicPr>
                   <pic:blipFill><a:blip r:embed="rIdFooterQr"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
                   <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$qrSizeEmu" cy="$qrSizeEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
                 </pic:pic>
@@ -418,22 +569,101 @@ class DartDocxFallback {
             </a:graphic>
           </wp:inline>
         </w:drawing></w:r></w:p>''');
+      }
+
+      // Custom footer text for this slot
+      final customSlotTxt = fmt.footerTextForSlot(slot);
+      if (customSlotTxt.isNotEmpty) {
+        final dir = BidiUtils.inferDirection(customSlotTxt);
+        final isRtl = dir == 'rtl';
+        cellBuf.write(
+          '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
+          '${_buildRunsXml(customSlotTxt, dir, options, 16, isBold: false, isStrike: false, hexColor: '475569')}'
+          '</w:p>',
+        );
+      }
+
+      // Website URL in chosen slot
+      if (fmt.hasCustomFooterWebsite && fmt.footerWebsiteAlignment == slot) {
+        cellBuf.write(
+          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="0" w:after="10"/></w:pPr>'
+          '${makeTextRun(fmt.customFooterWebsite.trim(), color: '1D4ED8', sz: 14)}'
+          '</w:p>',
+        );
+      }
+
+      // Mandatory footer text + Auto Page Number
+      final metaItems = <String>[];
+      if (fmt.footerAlignment == slot) {
+        metaItems.add(makeTextRun(ExportFormattingOptions.mandatoryFooterText));
+      }
+      if (includeAutoPageNumber && fmt.pageNumberAlignment == slot) {
+        metaItems.add('<w:fldSimple w:instr="PAGE"/>');
+      }
+      if (metaItems.isNotEmpty || cellBuf.isEmpty) {
+        final joined = metaItems.join(makeTextRun('  |  '));
+        cellBuf.write(
+          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="20" w:after="0"/></w:pPr>$joined</w:p>',
+        );
+      }
+      return cellBuf.toString();
     }
-    if (fmt.hasCustomFooterWebsite) {
-      centerParagraphs.write(
-        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>'
-        '${makeTextRun(fmt.customFooterWebsite.trim(), color: '1D4ED8', sz: 14)}'
-        '</w:p>',
-      );
-    }
-    if (centerTextXml.isNotEmpty || centerParagraphs.isEmpty) {
-      centerParagraphs.write(
-        '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>$centerTextXml</w:p>',
+
+    final (wMm, hMm) = fmt.resolvedPageSizeMm;
+    final pageWTwips = (wMm * _mmToTwips).round();
+    final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
+    final printableW = math.max(4000, pageWTwips - 2 * marginTwips);
+    final sideW = (printableW * 0.30).round();
+    final centerW = printableW - (sideW * 2);
+
+    // Floating upward-overflow QR code anchored neatly at bottom-right/center/left!
+    final overflowQrXml = StringBuffer();
+    if (hasFooterQr && footerQrOverflow) {
+      final qrMm = fmt.footerQrSizeMm.clamp(12.0, 28.0);
+      final qrEmu = (qrMm * _emuPerMm).round();
+      final posV = ((hMm - 5.0 - qrMm).clamp(10.0, hMm - qrMm) * _emuPerMm).round();
+      final String posHXml = switch (fmt.footerQrAlignment) {
+        HorizontalSlot.right =>
+          '<wp:posOffset>${((wMm - fmt.marginMm - qrMm).clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
+        HorizontalSlot.left =>
+          '<wp:posOffset>${(fmt.marginMm.clamp(4.0, wMm - qrMm) * _emuPerMm).round()}</wp:posOffset>',
+        HorizontalSlot.center => '<wp:align>center</wp:align>',
+      };
+      overflowQrXml.write('''
+  <w:p>
+    <w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr>
+    <w:r>
+      <w:drawing>
+        <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251660288" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+          <wp:simplePos x="0" y="0"/>
+          <wp:positionH relativeFrom="page">$posHXml</wp:positionH>
+          <wp:positionV relativeFrom="page"><wp:posOffset>$posV</wp:posOffset></wp:positionV>
+          <wp:extent cx="$qrEmu" cy="$qrEmu"/>
+          <wp:effectExtent l="0" t="0" r="0" b="0"/>
+          <wp:wrapNone/>
+          <wp:docPr id="906" name="FooterOverflowQr"/>
+          <wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>
+          <a:graphic>
+            <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic>
+                <pic:nvPicPr><pic:cNvPr id="906" name="footer_qr"/><pic:cNvPicPr/></pic:nvPicPr>
+                <pic:blipFill><a:blip r:embed="rIdFooterQr"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$qrEmu" cy="$qrEmu"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+              </pic:pic>
+            </a:graphicData>
+          </a:graphic>
+        </wp:anchor>
+      </w:drawing>
+    </w:r>
+  </w:p>''');
+    } else {
+      overflowQrXml.write(
+        '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>',
       );
     }
 
     // Valid OOXML 3-column fixed-layout borderless table with tblGrid + trailing <w:p/>
-    // so Microsoft Word Android & Desktop anchor the QR & website strictly at the bottom.
+    // so Microsoft Word Android & Desktop anchor the footer strictly at the bottom.
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:tbl>
@@ -452,12 +682,25 @@ class DartDocxFallback {
       <w:gridCol w:w="$sideW"/>
     </w:tblGrid>
     <w:tr>
-      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="40" w:after="0"/></w:pPr>$leftXml</w:p></w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>$centerParagraphs</w:tc>
-      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="0"/></w:pPr>$rightXml</w:p></w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildCellXml(HorizontalSlot.left)}</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$centerW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildCellXml(HorizontalSlot.center)}</w:tc>
+      <w:tc><w:tcPr><w:tcW w:w="$sideW" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${buildCellXml(HorizontalSlot.right)}</w:tc>
     </w:tr>
   </w:tbl>
-  <w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>
+  $overflowQrXml
+</w:ftr>''';
+  }
+
+  String _buildCoverFooterXml(ExportOptions options) {
+    final font = _esc(options.arabicFontFamily);
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p><w:pPr><w:jc w:val="left"/><w:spacing w:before="0" w:after="0"/></w:pPr>
+    <w:r><w:rPr>
+      <w:rFonts w:ascii="$font" w:hAnsi="$font" w:cs="$font"/>
+      <w:color w:val="888888"/><w:sz w:val="14"/><w:szCs w:val="14"/>
+    </w:rPr><w:t xml:space="preserve">${_esc(ExportFormattingOptions.mandatoryFooterText)}</w:t></w:r>
+  </w:p>
 </w:ftr>''';
   }
 
@@ -467,6 +710,10 @@ class DartDocxFallback {
     required bool hasHeaderText,
     required bool hasWatermark,
     bool hasFooterQr = false,
+    bool footerQrOverflow = false,
+    bool hasCoverPage = false,
+    String? coverImageRelId,
+    double coverImageAspect = 0.71,
     required Map<String, Uint8List> mediaFiles,
     required Map<String, String> mediaRelIds,
   }) {
@@ -479,6 +726,107 @@ class DartDocxFallback {
     final int pw = (wMm * _mmToTwips).round();
     final int ph = (hMm * _mmToTwips).round();
     final bool isLandscape = fmt.orientation == PageOrientationOption.landscape;
+
+    final pgSzXml = isLandscape
+        ? '<w:pgSz w:w="$pw" w:h="$ph" w:orient="landscape"/>'
+        : '<w:pgSz w:w="$pw" w:h="$ph"/>';
+
+    // Optional Cover Page (Section 1) — clean starting page with full-page or framed image
+    if (hasCoverPage) {
+      final hasCoverText =
+          fmt.coverTitle.trim().isNotEmpty || fmt.coverSubtitle.trim().isNotEmpty;
+      final isFullPageImg = coverImageRelId != null && fmt.coverImageFullPage;
+      if (isFullPageImg) {
+        final fullCx = (wMm * _emuPerMm).round();
+        final fullCy = (hMm * _emuPerMm).round();
+        final behind = hasCoverText ? '1' : '0';
+        body.write('''
+  <w:p>
+    <w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>
+    <w:r>
+      <w:drawing>
+        <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251657216" behindDoc="$behind" locked="0" layoutInCell="1" allowOverlap="1">
+          <wp:simplePos x="0" y="0"/>
+          <wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>
+          <wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>
+          <wp:extent cx="$fullCx" cy="$fullCy"/>
+          <wp:effectExtent l="0" t="0" r="0" b="0"/>
+          <wp:wrapNone/>
+          <wp:docPr id="910" name="CoverFullPageImage"/>
+          <a:graphic>
+            <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic>
+                <pic:nvPicPr><pic:cNvPr id="910" name="cover_image"/><pic:cNvPicPr/></pic:nvPicPr>
+                <pic:blipFill><a:blip r:embed="$coverImageRelId"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$fullCx" cy="$fullCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+              </pic:pic>
+            </a:graphicData>
+          </a:graphic>
+        </wp:anchor>
+      </w:drawing>
+    </w:r>
+  </w:p>''');
+      } else if (coverImageRelId != null) {
+        final usableWmm = math.max(60.0, wMm - fmt.marginMm * 2);
+        final maxHmm = math.max(80.0, (hMm - fmt.marginMm * 2) * 0.62);
+        double targetWmm = usableWmm;
+        double targetHmm = targetWmm / coverImageAspect;
+        if (targetHmm > maxHmm) {
+          targetHmm = maxHmm;
+          targetWmm = (targetHmm * coverImageAspect).clamp(40.0, usableWmm);
+        }
+        body.write(
+          _buildInlineImageParagraphXml(
+            rId: coverImageRelId,
+            docPrId: 910,
+            cx: (targetWmm * _emuPerMm).round(),
+            cy: (targetHmm * _emuPerMm).round(),
+          ),
+        );
+      }
+
+      if (fmt.coverTitle.trim().isNotEmpty) {
+        final t = fmt.coverTitle.trim();
+        final dir = BidiUtils.inferDirection(t);
+        body.write(
+          '<w:p><w:pPr>${dir == 'rtl' ? '<w:bidi/>' : ''}<w:jc w:val="center"/>'
+          '<w:spacing w:before="${isFullPageImg ? 5400 : 1200}" w:after="240"/></w:pPr>'
+          '${_buildRunsXml(t, dir, options, 52, isBold: true, isStrike: false, hexColor: fmt.headingColorHex)}'
+          '</w:p>',
+        );
+      }
+      if (fmt.coverSubtitle.trim().isNotEmpty) {
+        final st = fmt.coverSubtitle.trim();
+        final dir = BidiUtils.inferDirection(st);
+        body.write(
+          '<w:p><w:pPr>${dir == 'rtl' ? '<w:bidi/>' : ''}<w:jc w:val="center"/>'
+          '<w:spacing w:before="120" w:after="240"/></w:pPr>'
+          '${_buildRunsXml(st, dir, options, 28, isBold: false, isStrike: false, hexColor: '475569')}'
+          '</w:p>',
+        );
+      }
+
+      final coverMarginTwips =
+          isFullPageImg ? 0 : (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
+      final coverBorderXml = (!isFullPageImg && fmt.addPageBorder)
+          ? '<w:pgBorders w:offsetFrom="page">'
+              '<w:top w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+              '<w:left w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+              '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+              '<w:right w:val="single" w:sz="12" w:space="24" w:color="${fmt.pageBorderColorHex}"/>'
+              '</w:pgBorders>'
+          : '';
+      // Section break to isolate Cover Page margins/headers from the rest of the document
+      body.write(
+        '<w:p><w:pPr><w:sectPr>'
+        '<w:footerReference w:type="default" r:id="rIdCoverFooter"/>'
+        '$pgSzXml'
+        '<w:pgMar w:top="$coverMarginTwips" w:right="$coverMarginTwips" w:bottom="$coverMarginTwips" w:left="$coverMarginTwips" w:header="0" w:footer="180"/>'
+        '$coverBorderXml'
+        '<w:bidi/>'
+        '</w:sectPr></w:pPr></w:p>',
+      );
+    }
 
     int paragraphCounter = 0;
     int imageCounter = 0;
@@ -657,12 +1005,12 @@ class DartDocxFallback {
     final marginTwips = (fmt.marginMm * _mmToTwips).round().clamp(280, 2400);
     // Keep w:footer snug near the bottom paper edge (~5mm) and keep w:bottom
     // gentle so the original page layout & page breaks are NEVER disrupted.
-    final footerTwips = hasFooterQr
+    final footerTwips = (hasFooterQr && !footerQrOverflow)
         ? 280 // ~5mm from bottom edge
         : (fmt.footerHeightMm * _mmToTwips).round().clamp(280, 680);
-    final bottomTwips = hasFooterQr
+    final bottomTwips = (hasFooterQr && !footerQrOverflow)
         ? math.max(marginTwips, footerTwips + 740) // ~18mm total bottom clearance
-        : fmt.hasCustomFooterWebsite
+        : (fmt.hasCustomFooterWebsite || fmt.hasAnyCustomFooterText)
             ? math.max(marginTwips, footerTwips + 440)
             : math.max(marginTwips, footerTwips + 340);
     final headerTwips = hasHeaderText ? math.min(marginTwips, 460) : 340;
@@ -670,10 +1018,6 @@ class DartDocxFallback {
     final marginXml = isExact
         ? '<w:pgMar w:top="0" w:right="0" w:bottom="$bottomTwips" w:left="0" w:header="$headerTwips" w:footer="$footerTwips"/>'
         : '<w:pgMar w:top="$marginTwips" w:right="$marginTwips" w:bottom="$bottomTwips" w:left="$marginTwips" w:header="$headerTwips" w:footer="$footerTwips"/>';
-
-    final pgSzXml = isLandscape
-        ? '<w:pgSz w:w="$pw" w:h="$ph" w:orient="landscape"/>'
-        : '<w:pgSz w:w="$pw" w:h="$ph"/>';
 
     final pageBorderXml = fmt.addPageBorder
         ? '<w:pgBorders w:offsetFrom="page">'
@@ -841,15 +1185,26 @@ class DartDocxFallback {
 
   String _buildContentTypesXml({
     required bool hasHeader,
+    bool hasCoverFooter = false,
     required bool hasPngMedia,
+    bool hasJpgMedia = false,
   }) {
     final extra = StringBuffer();
     if (hasPngMedia) {
       extra.write('<Default Extension="png" ContentType="image/png"/>');
     }
+    if (hasJpgMedia) {
+      extra.write('<Default Extension="jpg" ContentType="image/jpeg"/>');
+      extra.write('<Default Extension="jpeg" ContentType="image/jpeg"/>');
+    }
     if (hasHeader) {
       extra.write(
         '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
+      );
+    }
+    if (hasCoverFooter) {
+      extra.write(
+        '<Override PartName="/word/footer_cover.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>',
       );
     }
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -866,12 +1221,18 @@ class DartDocxFallback {
 
   String _buildDocumentRelsXml({
     required bool hasHeader,
+    bool hasCoverFooter = false,
     required Map<String, String> mediaRelIds,
   }) {
     final sb = StringBuffer();
     sb.write(
       '<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
     );
+    if (hasCoverFooter) {
+      sb.write(
+        '<Relationship Id="rIdCoverFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer_cover.xml"/>',
+      );
+    }
     sb.write(
       '<Relationship Id="rIdSettings1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>',
     );

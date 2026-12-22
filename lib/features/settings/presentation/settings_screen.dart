@@ -82,8 +82,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _visionKeyCtrl = TextEditingController();
   final _backendUrlCtrl = TextEditingController();
   final _headerTextCtrl = TextEditingController();
+  final _headerRightCtrl = TextEditingController();
+  final _headerLeftCtrl = TextEditingController();
   final _watermarkCtrl = TextEditingController();
   final _footerWebsiteCtrl = TextEditingController();
+  final _footerRightCtrl = TextEditingController();
+  final _footerCenterCtrl = TextEditingController();
+  final _footerLeftCtrl = TextEditingController();
+  final _coverTitleCtrl = TextEditingController();
+  final _coverSubtitleCtrl = TextEditingController();
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
   bool _testingKey = false;
@@ -94,10 +101,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     final fmt = ref.read(exportFormattingProvider);
+    _syncControllersFromFormatting(fmt);
+    _load();
+  }
+
+  void _syncControllersFromFormatting(ExportFormattingOptions fmt) {
     _headerTextCtrl.text = fmt.headerText;
+    _headerRightCtrl.text = fmt.headerRightText;
+    _headerLeftCtrl.text = fmt.headerLeftText;
     _watermarkCtrl.text = fmt.watermarkText;
     _footerWebsiteCtrl.text = fmt.customFooterWebsite;
-    _load();
+    _footerRightCtrl.text = fmt.footerRightText;
+    _footerCenterCtrl.text = fmt.footerCenterText;
+    _footerLeftCtrl.text = fmt.footerLeftText;
+    _coverTitleCtrl.text = fmt.coverTitle;
+    _coverSubtitleCtrl.text = fmt.coverSubtitle;
   }
 
   Future<void> _load() async {
@@ -181,10 +199,197 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _visionKeyCtrl.dispose();
     _backendUrlCtrl.dispose();
     _headerTextCtrl.dispose();
+    _headerRightCtrl.dispose();
+    _headerLeftCtrl.dispose();
     _watermarkCtrl.dispose();
     _footerWebsiteCtrl.dispose();
+    _footerRightCtrl.dispose();
+    _footerCenterCtrl.dispose();
+    _footerLeftCtrl.dispose();
+    _coverTitleCtrl.dispose();
+    _coverSubtitleCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _confirmSaveFavorite({
+    required BuildContext context,
+    required AppPreferencesData prefs,
+    required AppPreferencesNotifier notifier,
+    required ExportFormattingOptions fmt,
+    required bool isAr,
+  }) async {
+    final report = fmt.buildAvailabilityReport(isAr: isAr);
+
+    String slotLabel(HorizontalSlot s) => switch (s) {
+          HorizontalSlot.right => isAr ? 'يمين' : 'Right',
+          HorizontalSlot.center => isAr ? 'منتصف' : 'Center',
+          HorizontalSlot.left => isAr ? 'يسار' : 'Left',
+        };
+
+    Widget buildSlotGrid(
+      String title,
+      Map<HorizontalSlot, List<String>> slots,
+    ) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              HorizontalSlot.right,
+              HorizontalSlot.center,
+              HorizontalSlot.left,
+            ].map((s) {
+              final items = slots[s] ?? const [];
+              final isEmpty = items.isEmpty;
+              return Expanded(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: isEmpty
+                        ? Colors.green.withOpacity(0.10)
+                        : Colors.blue.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isEmpty
+                          ? Colors.green.withOpacity(0.4)
+                          : Colors.blue.withOpacity(0.4),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        slotLabel(s),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isEmpty
+                            ? (isAr ? 'متاح' : 'Available')
+                            : items.join(' + '),
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: isEmpty ? Colors.green.shade700 : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      );
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.star_rounded, color: Colors.amber),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isAr
+                    ? 'ملخص التنسيق المفضل (المتاح وغير المتاح)'
+                    : 'Favorite Preset Summary',
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              buildSlotGrid(
+                isAr ? 'خانات رأس الصفحة (Header):' : 'Header Slots:',
+                report.headerSlots,
+              ),
+              const SizedBox(height: 12),
+              buildSlotGrid(
+                isAr ? 'خانات تذييل الصفحة (Footer):' : 'Footer Slots:',
+                report.footerSlots,
+              ),
+              if (report.availableNotes.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  isAr ? '✅ المتاح والمفعّل:' : '✅ Available & Active:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: Colors.green.shade700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ...report.availableNotes.map(
+                  (n) => Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text('• $n', style: const TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ],
+              if (report.unavailableNotes.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  isAr ? '⚠️ غير متاح / تنبيهات:' : '⚠️ Unavailable / Notes:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: Colors.orange.shade800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ...report.unavailableNotes.map(
+                  (n) => Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text('• $n', style: const TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'رجوع للتعديل' : 'Edit First'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.star, size: 17),
+            label: Text(isAr ? 'تأكيد الحفظ كمفضل' : 'Confirm Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) return;
+    await notifier.update(prefs.copyWith(favoriteFormatting: fmt));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isAr
+              ? 'تم حفظ الوضع الحالي كتنسيق مفضل ★'
+              : 'Saved current formatting as favorite ★',
+        ),
+      ),
+    );
   }
 
   @override
@@ -288,21 +493,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       children: [
                         Expanded(
                           child: FilledButton.tonalIcon(
-                            onPressed: () async {
-                              await notifier.update(
-                                prefs.copyWith(favoriteFormatting: fmt),
-                              );
-                              if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    isAr
-                                        ? 'تم حفظ الوضع الحالي كتنسيق مفضل ★'
-                                        : 'Saved current formatting as favorite ★',
-                                  ),
-                                ),
-                              );
-                            },
+                            onPressed: () => _confirmSaveFavorite(
+                              context: context,
+                              prefs: prefs,
+                              notifier: notifier,
+                              fmt: fmt,
+                              isAr: isAr,
+                            ),
                             icon: const Icon(Icons.star_outline, size: 17),
                             label: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -319,10 +516,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ? null
                                 : () async {
                                     final fav = prefs.favoriteFormatting!;
-                                    _headerTextCtrl.text = fav.headerText;
-                                    _watermarkCtrl.text = fav.watermarkText;
-                                    _footerWebsiteCtrl.text =
-                                        fav.customFooterWebsite;
+                                    _syncControllersFromFormatting(fav);
                                     await notifier.update(
                                       prefs.copyWith(formatting: fav),
                                     );
@@ -472,7 +666,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   ListTile(
-                    title: Text(isAr ? 'رأس الصفحة (Header)' : 'Page Header'),
+                    title: Text(
+                      isAr
+                          ? 'رأس الصفحة (Header — يمين / منتصف / يسار)'
+                          : 'Page Header (Right / Center / Left)',
+                    ),
                     subtitle: Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Column(
@@ -500,17 +698,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           if (fmt.headerMode != PageHeaderMode.none) ...[
                             const SizedBox(height: 10),
                             TextField(
+                              controller: _headerRightCtrl,
+                              onChanged: (v) =>
+                                  updateFmt(fmt.copyWith(headerRightText: v)),
+                              decoration: InputDecoration(
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                                labelText: isAr
+                                    ? 'نص يمين الهيدر (اختياري)'
+                                    : 'Header Right text (optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
                               controller: _headerTextCtrl,
                               onChanged: (v) =>
                                   updateFmt(fmt.copyWith(headerText: v)),
                               decoration: InputDecoration(
                                 border: const OutlineInputBorder(),
+                                isDense: true,
                                 labelText: isAr
-                                    ? 'نص رأس الصفحة (Header)'
-                                    : 'Header text',
+                                    ? 'نص منتصف الهيدر (اختياري)'
+                                    : 'Header Center text (optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _headerLeftCtrl,
+                              onChanged: (v) =>
+                                  updateFmt(fmt.copyWith(headerLeftText: v)),
+                              decoration: InputDecoration(
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                                labelText: isAr
+                                    ? 'نص يسار الهيدر (اختياري)'
+                                    : 'Header Left text (optional)',
                               ),
                             ),
                           ],
+                          const SizedBox(height: 8),
+                          _buildMiniSlotStatusRow(
+                            slots: fmt.buildAvailabilityReport(isAr: isAr).headerSlots,
+                            isAr: isAr,
+                          ),
                         ],
                       ),
                     ),
@@ -728,6 +958,79 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                               ],
                             ),
+                            if (fmt.customLogoPlacement != CustomLogoPlacement.none &&
+                                fmt.customLogoPlacement != CustomLogoPlacement.watermark) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      isAr
+                                          ? 'حجم اللوجو: ${fmt.headerLogoSizeMm.round()} مم'
+                                          : 'Logo Height: ${fmt.headerLogoSizeMm.round()} mm',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                  ),
+                                  if (fmt.customLogoPlacement == CustomLogoPlacement.topCenter)
+                                    Text(
+                                      isAr ? '(حتى 45 مم)' : '(up to 45 mm)',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Theme.of(context).colorScheme.primary,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              Slider(
+                                min: 10,
+                                max: fmt.customLogoPlacement == CustomLogoPlacement.topCenter
+                                    ? 45
+                                    : 18,
+                                divisions: fmt.customLogoPlacement == CustomLogoPlacement.topCenter
+                                    ? 35
+                                    : 8,
+                                value: fmt.headerLogoSizeMm.clamp(
+                                  10,
+                                  fmt.customLogoPlacement == CustomLogoPlacement.topCenter
+                                      ? 45
+                                      : 18,
+                                ),
+                                label: '${fmt.headerLogoSizeMm.round()} mm',
+                                onChanged: (v) =>
+                                    updateFmt(fmt.copyWith(headerLogoSizeMm: v)),
+                              ),
+                              if (fmt.customLogoPlacement == CustomLogoPlacement.topCenter)
+                                SwitchListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                    isAr
+                                        ? 'السماح بتجاوز اللوجو لأسفل مساحة الهيدر'
+                                        : 'Allow logo to extend below header area',
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                  subtitle: Text(
+                                    isAr
+                                        ? 'متاح لأن اللوجو في منتصف الصفحة'
+                                        : 'Available because logo is centered',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  value: fmt.allowHeaderLogoOverflow,
+                                  onChanged: (v) => updateFmt(
+                                    fmt.copyWith(allowHeaderLogoOverflow: v),
+                                  ),
+                                )
+                              else
+                                Text(
+                                  isAr
+                                      ? 'ℹ️ تجاوز حجم اللوجو لأسفل الهيدر متاح فقط عند اختيار "أعلى منتصف".'
+                                      : 'ℹ️ Extending logo below header is only available in Top Center.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.orange.shade800,
+                                  ),
+                                ),
+                            ],
                           ],
                         ],
                       ),
@@ -866,6 +1169,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           updateFmt(fmt.copyWith(dateTimeAlignment: s)),
                     ),
                   Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      isAr
+                          ? 'تخصيص تذييل الصفحة (Footer — يمين / منتصف / يسار)'
+                          : 'Footer Customization (Right / Center / Left)',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _footerRightCtrl,
+                          onChanged: (v) =>
+                              updateFmt(fmt.copyWith(footerRightText: v)),
+                          decoration: InputDecoration(
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            labelText: isAr
+                                ? 'نص يمين الفوتر (اختياري)'
+                                : 'Footer Right text (optional)',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _footerCenterCtrl,
+                          onChanged: (v) =>
+                              updateFmt(fmt.copyWith(footerCenterText: v)),
+                          decoration: InputDecoration(
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            labelText: isAr
+                                ? 'نص منتصف الفوتر (اختياري)'
+                                : 'Footer Center text (optional)',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _footerLeftCtrl,
+                          onChanged: (v) =>
+                              updateFmt(fmt.copyWith(footerLeftText: v)),
+                          decoration: InputDecoration(
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            labelText: isAr
+                                ? 'نص يسار الفوتر (اختياري)'
+                                : 'Footer Left text (optional)',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
                     child: TextField(
                       controller: _footerWebsiteCtrl,
@@ -877,29 +1237,301 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         isDense: true,
                         prefixIcon: const Icon(Icons.language_outlined),
                         labelText: isAr
-                            ? 'موقع إلكتروني في منتصف تذييل الصفحة (اختياري)'
-                            : 'Website URL in center footer (optional)',
+                            ? 'موقع إلكتروني في تذييل الصفحة (اختياري)'
+                            : 'Website URL in footer (optional)',
                         hintText: 'https://example.com',
+                      ),
+                    ),
+                  ),
+                  if (fmt.hasCustomFooterWebsite)
+                    _buildSlotSelector(
+                      title: isAr
+                          ? 'موضع الموقع الإلكتروني في الفوتر'
+                          : 'Footer Website Position',
+                      value: fmt.footerWebsiteAlignment,
+                      isAr: isAr,
+                      onChanged: (s) =>
+                          updateFmt(fmt.copyWith(footerWebsiteAlignment: s)),
+                    ),
+                  // Footer QR Code (Custom Image or Auto-generated from Website)
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'صورة QR Code في تذييل الصفحة'
+                          : 'Footer QR Code Image',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              if (fmt.footerQrImagePath.isNotEmpty &&
+                                  File(fmt.footerQrImagePath).existsSync()) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.file(
+                                    File(fmt.footerQrImagePath),
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await ImagePicker()
+                                        .pickImage(source: ImageSource.gallery);
+                                    if (picked == null) return;
+                                    final docsDir =
+                                        await getApplicationDocumentsDirectory();
+                                    final dest = File(
+                                      '${docsDir.path}/u3_footer_qr_${DateTime.now().millisecondsSinceEpoch}.png',
+                                    );
+                                    await File(picked.path).copy(dest.path);
+                                    updateFmt(
+                                      fmt.copyWith(
+                                        footerQrImagePath: dest.path,
+                                        includeFooterQrCode: true,
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.qr_code_2_outlined, size: 18),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      isAr
+                                          ? 'اختيار صورة QR Code جاهزة'
+                                          : 'Pick QR Code Image',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (fmt.footerQrImagePath.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: isAr ? 'حذف صورة QR' : 'Remove QR image',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.redAccent,
+                                  ),
+                                  onPressed: () => updateFmt(
+                                    fmt.copyWith(footerQrImagePath: ''),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),
                   SwitchListTile(
                     title: Text(
                       isAr
-                          ? 'إضافة QR Code صغير في منتصف تذييل الصفحة'
-                          : 'Include compact QR Code in center footer',
+                          ? 'توليد QR Code تلقائياً من الموقع الإلكتروني'
+                          : 'Auto-generate QR Code from website URL',
                       style: const TextStyle(fontSize: 13.5),
                     ),
                     subtitle: Text(
                       isAr
-                          ? 'بحجم مدمج يحافظ على تنسيق الصفحة الأصلية (ويُحذف تلقائياً من الصفحات المزدحمة)'
-                          : 'Compact size that preserves original layout (auto-omitted on dense pages)',
+                          ? 'يُستخدم عند عدم اختيار صورة QR جاهزة'
+                          : 'Used when no custom QR image is picked',
                       style: const TextStyle(fontSize: 11.5),
                     ),
                     value: fmt.includeFooterQrCode,
                     onChanged: (v) =>
                         updateFmt(fmt.copyWith(includeFooterQrCode: v)),
                   ),
+                  if (fmt.hasFooterQrCode || fmt.includeFooterQrCode) ...[
+                    _buildSlotSelector(
+                      title: isAr
+                          ? 'موضع الـ QR Code في الفوتر (الافتراضي: يمين)'
+                          : 'Footer QR Code Position (Default: Right)',
+                      value: fmt.footerQrAlignment,
+                      isAr: isAr,
+                      onChanged: (s) =>
+                          updateFmt(fmt.copyWith(footerQrAlignment: s)),
+                    ),
+                    ListTile(
+                      title: Text(
+                        isAr
+                            ? 'حجم الـ QR Code: ${fmt.footerQrSizeMm.round()} مم'
+                            : 'QR Code Size: ${fmt.footerQrSizeMm.round()} mm',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Slider(
+                        min: 10,
+                        max: 28,
+                        divisions: 18,
+                        value: fmt.footerQrSizeMm.clamp(10, 28),
+                        label: '${fmt.footerQrSizeMm.round()} mm',
+                        onChanged: (v) =>
+                            updateFmt(fmt.copyWith(footerQrSizeMm: v)),
+                      ),
+                    ),
+                    SwitchListTile(
+                      title: Text(
+                        isAr
+                            ? 'السماح بتجاوز الـ QR لأعلى مساحة الفوتر'
+                            : 'Allow QR Code to extend above footer',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Text(
+                        isAr
+                            ? 'يتجاوز للأعلى تلقائياً طالما لا يوجد تداخل مع النص (ويتقلص في الصفحات المزدحمة)'
+                            : 'Extends upward cleanly when space permits (auto-fits on dense pages)',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      value: fmt.allowFooterQrOverflow,
+                      onChanged: (v) =>
+                          updateFmt(fmt.copyWith(allowFooterQrOverflow: v)),
+                    ),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: _buildMiniSlotStatusRow(
+                      slots: fmt.buildAvailabilityReport(isAr: isAr).footerSlots,
+                      isAr: isAr,
+                    ),
+                  ),
+                  const Divider(height: 18),
+                  // Custom Cover Page (صفحة البداية / غلاف مخصص)
+                  SwitchListTile(
+                    title: Text(
+                      isAr
+                          ? 'صفحة بداية للملف / المذكرة (غلاف مخصص)'
+                          : 'Custom Cover / Starting Page',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      isAr
+                          ? 'إدراج صفحة غلاف في بداية ملف Word و PDF مع إمكانية وضع صورة بحجم كامل الصفحة'
+                          : 'Prepend a custom cover page to exported Word & PDF files',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    value: fmt.includeCoverPage,
+                    onChanged: (v) =>
+                        updateFmt(fmt.copyWith(includeCoverPage: v)),
+                  ),
+                  if (fmt.includeCoverPage) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              if (fmt.coverImagePath.isNotEmpty &&
+                                  File(fmt.coverImagePath).existsSync()) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.file(
+                                    File(fmt.coverImagePath),
+                                    width: 48,
+                                    height: 64,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final picked = await ImagePicker()
+                                        .pickImage(source: ImageSource.gallery);
+                                    if (picked == null) return;
+                                    final docsDir =
+                                        await getApplicationDocumentsDirectory();
+                                    final dest = File(
+                                      '${docsDir.path}/u3_cover_page_${DateTime.now().millisecondsSinceEpoch}.png',
+                                    );
+                                    await File(picked.path).copy(dest.path);
+                                    updateFmt(
+                                      fmt.copyWith(coverImagePath: dest.path),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.menu_book_outlined, size: 18),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      isAr
+                                          ? 'اختيار صورة الغلاف'
+                                          : 'Pick Cover Image',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (fmt.coverImagePath.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: isAr ? 'حذف صورة الغلاف' : 'Remove cover image',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.redAccent,
+                                  ),
+                                  onPressed: () => updateFmt(
+                                    fmt.copyWith(coverImagePath: ''),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (fmt.coverImagePath.isNotEmpty)
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                isAr
+                                    ? 'صورة بحجم كامل الصفحة (ملء الصفحة بالكامل)'
+                                    : 'Full-page cover image (edge-to-edge)',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              value: fmt.coverImageFullPage,
+                              onChanged: (v) => updateFmt(
+                                fmt.copyWith(coverImageFullPage: v),
+                              ),
+                            ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _coverTitleCtrl,
+                            onChanged: (v) =>
+                                updateFmt(fmt.copyWith(coverTitle: v)),
+                            decoration: InputDecoration(
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                              labelText: isAr
+                                  ? 'عنوان صفحة الغلاف (اختياري)'
+                                  : 'Cover Page Title (optional)',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _coverSubtitleCtrl,
+                            onChanged: (v) =>
+                                updateFmt(fmt.copyWith(coverSubtitle: v)),
+                            decoration: InputDecoration(
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                              labelText: isAr
+                                  ? 'عنوان فرعي / اسم المؤلف أو المادة (اختياري)'
+                                  : 'Cover Subtitle / Author (optional)',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1191,6 +1823,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildMiniSlotStatusRow({
+    required Map<HorizontalSlot, List<String>> slots,
+    required bool isAr,
+  }) {
+    String label(HorizontalSlot s) => switch (s) {
+          HorizontalSlot.right => isAr ? 'يمين' : 'Right',
+          HorizontalSlot.center => isAr ? 'منتصف' : 'Center',
+          HorizontalSlot.left => isAr ? 'يسار' : 'Left',
+        };
+    return Row(
+      children: [
+        HorizontalSlot.right,
+        HorizontalSlot.center,
+        HorizontalSlot.left,
+      ].map((s) {
+        final items = slots[s] ?? const [];
+        final isEmpty = items.isEmpty;
+        return Expanded(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: isEmpty
+                  ? Colors.green.withOpacity(0.10)
+                  : Colors.blue.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isEmpty
+                    ? Colors.green.withOpacity(0.35)
+                    : Colors.blue.withOpacity(0.35),
+              ),
+            ),
+            child: Text(
+              '${label(s)}: ${isEmpty ? (isAr ? 'متاح' : 'Free') : items.join(' + ')}',
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: isEmpty ? Colors.green.shade700 : null,
+              ),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 

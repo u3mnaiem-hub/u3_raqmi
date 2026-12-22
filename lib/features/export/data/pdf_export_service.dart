@@ -54,8 +54,7 @@ class PdfExportService {
     );
     final marginPt = fmt.marginMm * PdfPageFormat.mm;
     final footerHeightPt = fmt.effectiveFooterHeightMm * PdfPageFormat.mm;
-    final hasHeader =
-        fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
+    final hasHeader = fmt.hasAnyHeaderText;
     final hasLogoFile = fmt.customLogoPath.isNotEmpty &&
         File(fmt.customLogoPath).existsSync();
     final logoBytes =
@@ -64,8 +63,26 @@ class PdfExportService {
         (fmt.customLogoPlacement == CustomLogoPlacement.topRight ||
             fmt.customLogoPlacement == CustomLogoPlacement.topCenter ||
             fmt.customLogoPlacement == CustomLogoPlacement.topLeft);
+    final headerLogoOverflow = logoInHeader && fmt.isHeaderLogoOverflowActive;
     final logoAsWatermark = logoBytes != null &&
         fmt.customLogoPlacement == CustomLogoPlacement.watermark;
+
+    final hasQrImageFile = fmt.hasFooterQrImage &&
+        File(fmt.footerQrImagePath).existsSync();
+    final qrImageBytes =
+        hasQrImageFile ? File(fmt.footerQrImagePath).readAsBytesSync() : null;
+    final hasAnyFooterQr = qrImageBytes != null ||
+        (fmt.includeFooterQrCode && fmt.hasCustomFooterWebsite);
+
+    final hasCoverImageFile = fmt.includeCoverPage &&
+        fmt.coverImagePath.isNotEmpty &&
+        File(fmt.coverImagePath).existsSync();
+    final coverImageBytes =
+        hasCoverImageFile ? File(fmt.coverImagePath).readAsBytesSync() : null;
+    final hasCoverPage = fmt.includeCoverPage &&
+        (coverImageBytes != null ||
+            fmt.coverTitle.trim().isNotEmpty ||
+            fmt.coverSubtitle.trim().isNotEmpty);
 
     final theme = regularFont != null
         ? pw.ThemeData.withFont(
@@ -80,25 +97,50 @@ class PdfExportService {
       theme: theme,
     );
 
+    if (hasCoverPage) {
+      _addCoverPage(
+        pdf: pdf,
+        pageFormat: configuredFormat,
+        fmt: fmt,
+        coverImageBytes: coverImageBytes,
+        regularFont: regularFont,
+        boldFont: boldFont,
+        headingColor: headingColor,
+        borderColor: borderColor,
+        marginPt: marginPt,
+      );
+    }
+
     int paragraphCounter = 0;
+    final int pageNumOffset = hasCoverPage ? 1 : 0;
 
-    pw.Widget? buildHeaderWidget(int pageNumber) {
+    pw.Widget? buildHeaderWidget(int rawPageNumber) {
+      final contentPageNumber = rawPageNumber - pageNumOffset;
       final showHeaderText = hasHeader &&
-          !(fmt.headerMode == PageHeaderMode.firstPageOnly && pageNumber != 1);
+          !(fmt.headerMode == PageHeaderMode.firstPageOnly &&
+              contentPageNumber != 1);
       final showDateTime = fmt.includeDateTimeFooter;
-      if (!showHeaderText && !logoInHeader && !showDateTime) return null;
+      final showInlineLogo = logoInHeader && !headerLogoOverflow;
+      if (!showHeaderText && !showInlineLogo && !showDateTime) return null;
 
-      final headerItems = <pw.Widget>[];
-      if (showDateTime) {
-        final dtAlign = switch (fmt.dateTimeAlignment) {
-          HorizontalSlot.right => pw.Alignment.centerRight,
-          HorizontalSlot.center => pw.Alignment.center,
-          HorizontalSlot.left => pw.Alignment.centerLeft,
+      final HorizontalSlot? inlineLogoSlot = showInlineLogo
+          ? switch (fmt.customLogoPlacement) {
+              CustomLogoPlacement.topRight => HorizontalSlot.right,
+              CustomLogoPlacement.topLeft => HorizontalSlot.left,
+              _ => HorizontalSlot.center,
+            }
+          : null;
+
+      pw.Widget buildSlotColumn(HorizontalSlot slot) {
+        final crossAlign = switch (slot) {
+          HorizontalSlot.left => pw.CrossAxisAlignment.start,
+          HorizontalSlot.center => pw.CrossAxisAlignment.center,
+          HorizontalSlot.right => pw.CrossAxisAlignment.end,
         };
-        headerItems.add(
-          pw.Align(
-            alignment: dtAlign,
-            child: pw.Text(
+        final items = <pw.Widget>[];
+        if (showDateTime && fmt.dateTimeAlignment == slot) {
+          items.add(
+            pw.Text(
               nowStr,
               style: pw.TextStyle(
                 font: regularFont,
@@ -106,50 +148,50 @@ class PdfExportService {
                 color: _footerGrey,
               ),
             ),
-          ),
-        );
-      }
-      if (logoInHeader) {
-        final logoAlign = switch (fmt.customLogoPlacement) {
-          CustomLogoPlacement.topRight => pw.Alignment.centerRight,
-          CustomLogoPlacement.topLeft => pw.Alignment.centerLeft,
-          _ => pw.Alignment.center,
-        };
-        headerItems.add(
-          pw.Align(
-            alignment: logoAlign,
-            child: pw.Image(
+          );
+        }
+        if (inlineLogoSlot == slot && logoBytes != null) {
+          items.add(
+            pw.Image(
               pw.MemoryImage(logoBytes),
-              height: 36,
+              height: fmt.headerLogoSizeMm.clamp(10.0, 18.0) * PdfPageFormat.mm,
               fit: pw.BoxFit.contain,
             ),
-          ),
-        );
-      }
-      if (showHeaderText) {
-        final dir = BidiUtils.inferDirection(fmt.headerText);
-        headerItems.add(
-          pw.Padding(
-            padding: pw.EdgeInsets.only(top: logoInHeader ? 4 : 0),
-            child: pw.Directionality(
-              textDirection:
-                  dir == 'rtl' ? pw.TextDirection.rtl : pw.TextDirection.ltr,
-              child: pw.Text(
-                fmt.headerText.trim(),
-                style: pw.TextStyle(
-                  font: boldFont ?? regularFont,
-                  fontSize: 10,
-                  fontWeight: pw.FontWeight.bold,
-                  color: headingColor,
+          );
+        }
+        if (showHeaderText) {
+          final txt = fmt.headerTextForSlot(slot);
+          if (txt.isNotEmpty) {
+            final dir = BidiUtils.inferDirection(txt);
+            items.add(
+              pw.Padding(
+                padding: pw.EdgeInsets.only(top: inlineLogoSlot == slot ? 3 : 0),
+                child: pw.Directionality(
+                  textDirection: dir == 'rtl'
+                      ? pw.TextDirection.rtl
+                      : pw.TextDirection.ltr,
+                  child: pw.Text(
+                    txt,
+                    style: pw.TextStyle(
+                      font: boldFont ?? regularFont,
+                      fontSize: 10,
+                      fontWeight: pw.FontWeight.bold,
+                      color: headingColor,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          }
+        }
+        return pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          crossAxisAlignment: crossAlign,
+          children: items,
         );
       }
 
       return pw.Container(
-        alignment: pw.Alignment.center,
         padding: const pw.EdgeInsets.only(bottom: 6),
         margin: const pw.EdgeInsets.only(bottom: 8),
         decoration: const pw.BoxDecoration(
@@ -157,69 +199,128 @@ class PdfExportService {
             bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
           ),
         ),
-        child: pw.Column(
-          mainAxisSize: pw.MainAxisSize.min,
-          children: headerItems,
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            pw.Expanded(child: buildSlotColumn(HorizontalSlot.left)),
+            pw.Expanded(child: buildSlotColumn(HorizontalSlot.center)),
+            pw.Expanded(child: buildSlotColumn(HorizontalSlot.right)),
+          ],
         ),
       );
     }
 
-    pw.Widget buildFooterWidget(
-      int pageNumber,
-      bool hasExistingPageNum, {
-      required bool allowQrOnPage,
-    }) {
-      String slotText(HorizontalSlot slot) {
-        final parts = <String>[];
-        if (fmt.footerAlignment == slot) {
-          parts.add(ExportFormattingOptions.mandatoryFooterText);
-        }
-        if (fmt.autoNumberPages &&
-            !hasExistingPageNum &&
-            fmt.pageNumberAlignment == slot) {
-          parts.add('$pageNumber');
-        }
-        return parts.join('  |  ');
+    pw.Widget buildQrVisual(double sizePt) {
+      if (qrImageBytes != null) {
+        return pw.Image(
+          pw.MemoryImage(qrImageBytes),
+          width: sizePt,
+          height: sizePt,
+          fit: pw.BoxFit.contain,
+        );
       }
+      return pw.BarcodeWidget(
+        barcode: pw.Barcode.qrCode(),
+        data: fmt.customFooterWebsite.trim(),
+        width: sizePt,
+        height: sizePt,
+        drawText: false,
+      );
+    }
 
+    pw.Widget buildFooterWidget(
+      int rawPageNumber,
+      bool hasExistingPageNum, {
+      required bool allowQrOverflowOnPage,
+    }) {
+      final displayPageNumber = rawPageNumber - pageNumOffset;
       final style = pw.TextStyle(
         font: regularFont,
         fontSize: 8,
         color: _footerGrey,
       );
-
-      final centerText = slotText(HorizontalSlot.center);
+      final qrOverflowHere =
+          hasAnyFooterQr && fmt.isFooterQrOverflowActive && allowQrOverflowOnPage;
+      final showInlineQr = hasAnyFooterQr && !qrOverflowHere;
       final website = fmt.customFooterWebsite.trim();
-      final showQrHere = fmt.hasFooterQrCode && allowQrOnPage;
-      final centerChildren = <pw.Widget>[];
-      if (showQrHere) {
-        centerChildren.add(
-          pw.BarcodeWidget(
-            barcode: pw.Barcode.qrCode(),
-            data: website,
-            width: 28,
-            height: 28,
-            drawText: false,
-          ),
-        );
-        centerChildren.add(pw.SizedBox(height: 1.5));
-      }
-      if (fmt.hasCustomFooterWebsite) {
-        centerChildren.add(
-          pw.Text(
-            website,
-            textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(
-              font: regularFont,
-              fontSize: 7.5,
-              color: const PdfColor.fromInt(0xFF1D4ED8),
+
+      pw.Widget buildFooterSlot(HorizontalSlot slot) {
+        final crossAlign = switch (slot) {
+          HorizontalSlot.left => pw.CrossAxisAlignment.start,
+          HorizontalSlot.center => pw.CrossAxisAlignment.center,
+          HorizontalSlot.right => pw.CrossAxisAlignment.end,
+        };
+        final textAlign = switch (slot) {
+          HorizontalSlot.left => pw.TextAlign.left,
+          HorizontalSlot.center => pw.TextAlign.center,
+          HorizontalSlot.right => pw.TextAlign.right,
+        };
+        final children = <pw.Widget>[];
+
+        if (showInlineQr && fmt.footerQrAlignment == slot) {
+          final sizePt =
+              fmt.footerQrSizeMm.clamp(10.0, 14.0) * PdfPageFormat.mm;
+          children.add(buildQrVisual(sizePt));
+          children.add(pw.SizedBox(height: 1.5));
+        }
+
+        final customTxt = fmt.footerTextForSlot(slot);
+        if (customTxt.isNotEmpty) {
+          final dir = BidiUtils.inferDirection(customTxt);
+          children.add(
+            pw.Directionality(
+              textDirection:
+                  dir == 'rtl' ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+              child: pw.Text(
+                customTxt,
+                textAlign: textAlign,
+                style: pw.TextStyle(
+                  font: regularFont,
+                  fontSize: 8,
+                  color: const PdfColor.fromInt(0xFF475569),
+                ),
+              ),
             ),
-          ),
-        );
-      }
-      if (centerText.isNotEmpty) {
-        centerChildren.add(
-          pw.Text(centerText, textAlign: pw.TextAlign.center, style: style),
+          );
+        }
+
+        if (fmt.hasCustomFooterWebsite && fmt.footerWebsiteAlignment == slot) {
+          children.add(
+            pw.Text(
+              website,
+              textAlign: textAlign,
+              style: pw.TextStyle(
+                font: regularFont,
+                fontSize: 7.5,
+                color: const PdfColor.fromInt(0xFF1D4ED8),
+              ),
+            ),
+          );
+        }
+
+        final metaParts = <String>[];
+        if (fmt.footerAlignment == slot) {
+          metaParts.add(ExportFormattingOptions.mandatoryFooterText);
+        }
+        if (fmt.autoNumberPages &&
+            !hasExistingPageNum &&
+            fmt.pageNumberAlignment == slot) {
+          metaParts.add('$displayPageNumber');
+        }
+        if (metaParts.isNotEmpty) {
+          children.add(
+            pw.Text(
+              metaParts.join('  |  '),
+              textAlign: textAlign,
+              style: style,
+            ),
+          );
+        }
+
+        return pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          crossAxisAlignment: crossAlign,
+          children: children,
         );
       }
 
@@ -234,29 +335,60 @@ class PdfExportService {
         child: pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
-            pw.Expanded(
-              child: pw.Align(
-                alignment: pw.Alignment.centerLeft,
-                child: pw.Text(slotText(HorizontalSlot.left), style: style),
-              ),
-            ),
-            pw.Expanded(
-              flex: fmt.hasCustomFooterWebsite ? 2 : 1,
-              child: pw.Column(
-                mainAxisSize: pw.MainAxisSize.min,
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
-                children: centerChildren,
-              ),
-            ),
-            pw.Expanded(
-              child: pw.Align(
-                alignment: pw.Alignment.centerRight,
-                child: pw.Text(slotText(HorizontalSlot.right), style: style),
-              ),
-            ),
+            pw.Expanded(child: buildFooterSlot(HorizontalSlot.left)),
+            pw.Expanded(child: buildFooterSlot(HorizontalSlot.center)),
+            pw.Expanded(child: buildFooterSlot(HorizontalSlot.right)),
           ],
         ),
       );
+    }
+
+    pw.Widget? buildOverflowHeaderLogoOverlay(PdfPageFormat format) {
+      if (!headerLogoOverflow || logoBytes == null) return null;
+      final hPt = fmt.headerLogoSizeMm.clamp(16.0, 45.0) * PdfPageFormat.mm;
+      return pw.Positioned(
+        top: 4 * PdfPageFormat.mm,
+        left: 0,
+        right: 0,
+        child: pw.Center(
+          child: pw.Image(
+            pw.MemoryImage(logoBytes),
+            height: hPt,
+            fit: pw.BoxFit.contain,
+          ),
+        ),
+      );
+    }
+
+    pw.Widget? buildOverflowFooterQrOverlay(
+      PdfPageFormat format, {
+      required bool allowQrOverflowOnPage,
+    }) {
+      if (!hasAnyFooterQr ||
+          !fmt.isFooterQrOverflowActive ||
+          !allowQrOverflowOnPage) {
+        return null;
+      }
+      final qrPt = fmt.footerQrSizeMm.clamp(12.0, 28.0) * PdfPageFormat.mm;
+      final bottomPt = 5 * PdfPageFormat.mm;
+      return switch (fmt.footerQrAlignment) {
+        HorizontalSlot.right => pw.Positioned(
+            right: marginPt,
+            bottom: bottomPt,
+            child: buildQrVisual(qrPt),
+          ),
+        HorizontalSlot.left => pw.Positioned(
+            left: marginPt,
+            bottom: bottomPt,
+            child: buildQrVisual(qrPt),
+          ),
+        HorizontalSlot.center => pw.Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottomPt,
+            child: pw.Center(child: buildQrVisual(qrPt)),
+          ),
+      };
     }
 
     pw.Widget? buildWatermarkOverlay(PdfPageFormat format) {
@@ -318,9 +450,14 @@ class PdfExportService {
             )
           : null;
       final wmWidget = buildWatermarkOverlay(pageFormat);
+      final overflowLogoWidget = buildOverflowHeaderLogoOverlay(pageFormat);
+      final overflowQrWidget = buildOverflowFooterQrOverlay(
+        pageFormat,
+        allowQrOverflowOnPage: allowQrOnPage,
+      );
 
       if (!smartReflow && options.mode == ExportLayoutMode.exactPosition) {
-        final headerWidget = buildHeaderWidget(pi + 1);
+        final headerWidget = buildHeaderWidget(pi + 1 + pageNumOffset);
         pdf.addPage(
           pw.Page(
             pageFormat: pageFormat,
@@ -330,6 +467,7 @@ class PdfExportService {
               child: pw.Stack(
                 children: [
                   if (wmWidget != null) pw.Positioned.fill(child: wmWidget),
+                  if (overflowLogoWidget != null) overflowLogoWidget,
                   if (headerWidget != null)
                     pw.Positioned(
                       left: 12,
@@ -411,9 +549,9 @@ class PdfExportService {
                     right: 12,
                     bottom: 4,
                     child: buildFooterWidget(
-                      pi + 1,
+                      pi + 1 + pageNumOffset,
                       hasExistingPageNum,
-                      allowQrOnPage: false,
+                      allowQrOverflowOnPage: false,
                     ),
                   ),
                 ],
@@ -422,13 +560,17 @@ class PdfExportService {
           ),
         );
       } else {
+        final hasBgLayer = fmt.addPageBorder ||
+            wmWidget != null ||
+            overflowLogoWidget != null ||
+            overflowQrWidget != null;
         pdf.addPage(
           pw.MultiPage(
             pageTheme: pw.PageTheme(
               pageFormat: pageFormat,
               margin: pw.EdgeInsets.all(marginPt),
               theme: theme,
-              buildBackground: (fmt.addPageBorder || wmWidget != null)
+              buildBackground: hasBgLayer
                   ? (_) => pw.FullPage(
                         ignoreMargins: true,
                         child: pw.Stack(
@@ -440,6 +582,8 @@ class PdfExportService {
                                 margin: pw.EdgeInsets.all(marginPt * 0.5),
                                 decoration: pageDecoration,
                               ),
+                            if (overflowLogoWidget != null) overflowLogoWidget,
+                            if (overflowQrWidget != null) overflowQrWidget,
                           ],
                         ),
                       )
@@ -450,7 +594,7 @@ class PdfExportService {
             footer: (ctx) => buildFooterWidget(
               ctx.pageNumber,
               hasExistingPageNum,
-              allowQrOnPage: allowQrOnPage,
+              allowQrOverflowOnPage: allowQrOnPage,
             ),
             build: (ctx) => page.blocks.map((block) {
               if (block.isVisualRegion) {
@@ -655,6 +799,186 @@ class PdfExportService {
     return pdf.save();
   }
 
+  void _addCoverPage({
+    required pw.Document pdf,
+    required PdfPageFormat pageFormat,
+    required ExportFormattingOptions fmt,
+    required Uint8List? coverImageBytes,
+    required pw.Font? regularFont,
+    required pw.Font? boldFont,
+    required PdfColor headingColor,
+    required PdfColor borderColor,
+    required double marginPt,
+  }) {
+    final title = fmt.coverTitle.trim();
+    final subtitle = fmt.coverSubtitle.trim();
+    final hasText = title.isNotEmpty || subtitle.isNotEmpty;
+    final isFullPageImg = coverImageBytes != null && fmt.coverImageFullPage;
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: pageFormat,
+        margin: isFullPageImg ? pw.EdgeInsets.zero : pw.EdgeInsets.all(marginPt),
+        build: (_) {
+          if (isFullPageImg && coverImageBytes != null) {
+            return pw.Stack(
+              children: [
+                pw.Positioned.fill(
+                  child: pw.Image(
+                    pw.MemoryImage(coverImageBytes),
+                    fit: pw.BoxFit.cover,
+                  ),
+                ),
+                if (hasText)
+                  pw.Positioned(
+                    left: 24,
+                    right: 24,
+                    bottom: 48,
+                    child: pw.Container(
+                      padding: const pw.EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 14,
+                      ),
+                      decoration: pw.BoxDecoration(
+                        color: const PdfColor(1, 1, 1, 0.86),
+                        borderRadius: pw.BorderRadius.circular(10),
+                      ),
+                      child: pw.Column(
+                        mainAxisSize: pw.MainAxisSize.min,
+                        children: [
+                          if (title.isNotEmpty)
+                            pw.Directionality(
+                              textDirection: BidiUtils.inferDirection(title) == 'rtl'
+                                  ? pw.TextDirection.rtl
+                                  : pw.TextDirection.ltr,
+                              child: pw.Text(
+                                title,
+                                textAlign: pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  font: boldFont ?? regularFont,
+                                  fontSize: 22,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: headingColor,
+                                ),
+                              ),
+                            ),
+                          if (subtitle.isNotEmpty) ...[
+                            pw.SizedBox(height: 6),
+                            pw.Directionality(
+                              textDirection:
+                                  BidiUtils.inferDirection(subtitle) == 'rtl'
+                                      ? pw.TextDirection.rtl
+                                      : pw.TextDirection.ltr,
+                              child: pw.Text(
+                                subtitle,
+                                textAlign: pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  font: regularFont,
+                                  fontSize: 13,
+                                  color: const PdfColor.fromInt(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                pw.Positioned(
+                  left: 12,
+                  bottom: 6,
+                  child: pw.Text(
+                    ExportFormattingOptions.mandatoryFooterText,
+                    style: pw.TextStyle(
+                      font: regularFont,
+                      fontSize: 7,
+                      color: const PdfColor(0.55, 0.55, 0.55, 0.75),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+
+          return pw.Container(
+            decoration: fmt.addPageBorder
+                ? pw.BoxDecoration(
+                    border: pw.Border.all(color: borderColor, width: 1.5),
+                  )
+                : null,
+            padding: const pw.EdgeInsets.all(20),
+            child: pw.Stack(
+              children: [
+                pw.Center(
+                  child: pw.Column(
+                    mainAxisSize: pw.MainAxisSize.min,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [
+                      if (coverImageBytes != null) ...[
+                        pw.Image(
+                          pw.MemoryImage(coverImageBytes),
+                          height: pageFormat.height * 0.48,
+                          fit: pw.BoxFit.contain,
+                        ),
+                        pw.SizedBox(height: 22),
+                      ],
+                      if (title.isNotEmpty)
+                        pw.Directionality(
+                          textDirection: BidiUtils.inferDirection(title) == 'rtl'
+                              ? pw.TextDirection.rtl
+                              : pw.TextDirection.ltr,
+                          child: pw.Text(
+                            title,
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              font: boldFont ?? regularFont,
+                              fontSize: 24,
+                              fontWeight: pw.FontWeight.bold,
+                              color: headingColor,
+                            ),
+                          ),
+                        ),
+                      if (subtitle.isNotEmpty) ...[
+                        pw.SizedBox(height: 10),
+                        pw.Directionality(
+                          textDirection:
+                              BidiUtils.inferDirection(subtitle) == 'rtl'
+                                  ? pw.TextDirection.rtl
+                                  : pw.TextDirection.ltr,
+                          child: pw.Text(
+                            subtitle,
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 14,
+                              color: const PdfColor.fromInt(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                pw.Positioned(
+                  left: 0,
+                  bottom: 0,
+                  child: pw.Text(
+                    ExportFormattingOptions.mandatoryFooterText,
+                    style: pw.TextStyle(
+                      font: regularFont,
+                      fontSize: 7.5,
+                      color: _footerGrey,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<File> exportPdf({
     required String documentTitle,
     required List<PageLayout> pages,
@@ -700,6 +1024,28 @@ class PdfExportService {
       title: documentTitle,
       author: ExportFormattingOptions.mandatoryFooterText,
     );
+
+    if (fmt.hasCoverContent) {
+      final coverBytes = (fmt.coverImagePath.isNotEmpty &&
+              File(fmt.coverImagePath).existsSync())
+          ? File(fmt.coverImagePath).readAsBytesSync()
+          : null;
+      _addCoverPage(
+        pdf: pdf,
+        pageFormat: pageFormat,
+        fmt: fmt,
+        coverImageBytes: coverBytes,
+        regularFont: regularFont,
+        boldFont: regularFont,
+        headingColor: PdfColor.fromInt(
+          int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
+        ),
+        borderColor: PdfColor.fromInt(
+          int.tryParse('0xFF${fmt.pageBorderColorHex}') ?? 0xFF0F4C5C,
+        ),
+        marginPt: fmt.marginMm * PdfPageFormat.mm,
+      );
+    }
 
     for (var pi = 0; pi < pages.length; pi++) {
       final page = pages[pi];
