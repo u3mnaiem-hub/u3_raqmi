@@ -39,6 +39,8 @@ class ExportFormattingOptions {
     this.includeSourceImages = true,
     this.arabicFontFamily = 'Arial',
     this.styleHeadingsColorUnderline = true,
+    this.headingColorHex = '0F4C5C',
+    this.watermarkText = '',
     this.autoNumberPages = false,
     this.paragraphListStyle = ParagraphListStyle.none,
     this.addPageBorder = false,
@@ -54,6 +56,16 @@ class ExportFormattingOptions {
     'Amiri',
   ];
 
+  static const List<String> headingColorPalette = [
+    '0F4C5C', // Deep Teal
+    '1D4ED8', // Royal Blue
+    'B91C1C', // Crimson Red
+    '047857', // Emerald Green
+    '6D28D9', // Royal Purple
+    '92400E', // Warm Bronze
+    '1F2937', // Charcoal
+  ];
+
   final bool smartReflowLayout;
   final PaperSizeOption paperSize;
   final PageOrientationOption orientation;
@@ -64,6 +76,8 @@ class ExportFormattingOptions {
   final bool includeSourceImages;
   final String arabicFontFamily;
   final bool styleHeadingsColorUnderline;
+  final String headingColorHex;
+  final String watermarkText;
   final bool autoNumberPages;
   final ParagraphListStyle paragraphListStyle;
   final bool addPageBorder;
@@ -88,6 +102,8 @@ class ExportFormattingOptions {
     bool? includeSourceImages,
     String? arabicFontFamily,
     bool? styleHeadingsColorUnderline,
+    String? headingColorHex,
+    String? watermarkText,
     bool? autoNumberPages,
     ParagraphListStyle? paragraphListStyle,
     bool? addPageBorder,
@@ -105,6 +121,8 @@ class ExportFormattingOptions {
       arabicFontFamily: arabicFontFamily ?? this.arabicFontFamily,
       styleHeadingsColorUnderline:
           styleHeadingsColorUnderline ?? this.styleHeadingsColorUnderline,
+      headingColorHex: headingColorHex ?? this.headingColorHex,
+      watermarkText: watermarkText ?? this.watermarkText,
       autoNumberPages: autoNumberPages ?? this.autoNumberPages,
       paragraphListStyle: paragraphListStyle ?? this.paragraphListStyle,
       addPageBorder: addPageBorder ?? this.addPageBorder,
@@ -124,6 +142,8 @@ class ExportFormattingOptions {
         'includeSourceImages': includeSourceImages,
         'arabicFontFamily': arabicFontFamily,
         'styleHeadingsColorUnderline': styleHeadingsColorUnderline,
+        'headingColorHex': headingColorHex,
+        'watermarkText': watermarkText,
         'autoNumberPages': autoNumberPages,
         'paragraphListStyle': paragraphListStyle.name,
         'addPageBorder': addPageBorder,
@@ -152,6 +172,8 @@ class ExportFormattingOptions {
       includeSourceImages: json['includeSourceImages'] != false,
       arabicFontFamily: (json['arabicFontFamily'] as String?) ?? 'Arial',
       styleHeadingsColorUnderline: json['styleHeadingsColorUnderline'] != false,
+      headingColorHex: (json['headingColorHex'] as String?) ?? '0F4C5C',
+      watermarkText: (json['watermarkText'] as String?) ?? '',
       autoNumberPages: json['autoNumberPages'] == true,
       paragraphListStyle: ParagraphListStyle.values.firstWhere(
         (e) => e.name == json['paragraphListStyle'],

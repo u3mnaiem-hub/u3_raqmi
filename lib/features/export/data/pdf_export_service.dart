@@ -38,6 +38,10 @@ class PdfExportService {
     final fmt = options.formatting;
     final smartReflow = fmt.smartReflowLayout;
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
+    final headingColor = PdfColor.fromInt(
+      int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
+    );
+    final wmText = fmt.watermarkText.trim();
     final (wMm, hMm) = fmt.resolvedPageSizeMm;
     final configuredFormat = PdfPageFormat(
       wMm * PdfPageFormat.mm,
@@ -120,6 +124,36 @@ class PdfExportService {
       );
     }
 
+    pw.Widget? buildWatermarkOverlay(PdfPageFormat format) {
+      if (wmText.isEmpty) return null;
+      final wmDir = BidiUtils.inferDirection(wmText);
+      return pw.Center(
+        child: pw.Transform.rotate(
+          angle: 0.68, // ~39° diagonal across the page
+          child: pw.SizedBox(
+            width: format.width * 0.92,
+            child: pw.FittedBox(
+              fit: pw.BoxFit.scaleDown,
+              child: pw.Directionality(
+                textDirection: wmDir == 'rtl'
+                    ? pw.TextDirection.rtl
+                    : pw.TextDirection.ltr,
+                child: pw.Text(
+                  wmText,
+                  style: pw.TextStyle(
+                    font: boldFont ?? regularFont,
+                    fontSize: 78,
+                    fontWeight: pw.FontWeight.bold,
+                    color: const PdfColor(0.84, 0.86, 0.88), // Faint light gray
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     for (var pi = 0; pi < pages.length; pi++) {
       final page = pages[pi];
       final hasExistingPageNum =
@@ -128,9 +162,10 @@ class PdfExportService {
 
       final pageDecoration = fmt.addPageBorder
           ? pw.BoxDecoration(
-              border: pw.Border.all(color: _headingAccent, width: 1.5),
+              border: pw.Border.all(color: headingColor, width: 1.5),
             )
           : null;
+      final wmWidget = buildWatermarkOverlay(pageFormat);
 
       if (!smartReflow && options.mode == ExportLayoutMode.exactPosition) {
         final headerWidget = buildHeaderWidget(pi + 1);
@@ -142,6 +177,7 @@ class PdfExportService {
               decoration: pageDecoration,
               child: pw.Stack(
                 children: [
+                  if (wmWidget != null) pw.Positioned.fill(child: wmWidget),
                   if (headerWidget != null)
                     pw.Positioned(
                       left: 12,
@@ -236,12 +272,19 @@ class PdfExportService {
               pageFormat: pageFormat,
               margin: pw.EdgeInsets.all(marginPt),
               theme: theme,
-              buildBackground: fmt.addPageBorder
+              buildBackground: (fmt.addPageBorder || wmWidget != null)
                   ? (_) => pw.FullPage(
                         ignoreMargins: true,
-                        child: pw.Container(
-                          margin: pw.EdgeInsets.all(marginPt * 0.5),
-                          decoration: pageDecoration,
+                        child: pw.Stack(
+                          children: [
+                            if (wmWidget != null)
+                              pw.Positioned.fill(child: wmWidget),
+                            if (fmt.addPageBorder)
+                              pw.Container(
+                                margin: pw.EdgeInsets.all(marginPt * 0.5),
+                                decoration: pageDecoration,
+                              ),
+                          ],
                         ),
                       )
                   : null,
@@ -353,11 +396,7 @@ class PdfExportService {
               final isHeading = block.type == BlockType.heading;
               final isCallout = block.type == BlockType.annotation;
               final styleHeading = isHeading && fmt.styleHeadingsColorUnderline;
-              final headingColor = switch (block.fontSizeClass) {
-                FontSizeClass.title => const PdfColor.fromInt(0xFF0F4C5C),
-                FontSizeClass.large => const PdfColor.fromInt(0xFF1D4ED8),
-                _ => const PdfColor.fromInt(0xFF0E7490),
-              };
+              final activeHeadingColor = headingColor;
               final fontSize = switch (block.fontSizeClass) {
                 FontSizeClass.title => 17.0,
                 FontSizeClass.large => 14.5,
@@ -393,9 +432,9 @@ class PdfExportService {
                               ? pw.FontWeight.bold
                               : pw.FontWeight.normal,
                           color: styleHeading
-                              ? headingColor
+                              ? activeHeadingColor
                               : (sp.isBold && !isHeading
-                                  ? _headingAccent
+                                  ? activeHeadingColor
                                   : null),
                           decoration: styleHeading
                               ? pw.TextDecoration.underline

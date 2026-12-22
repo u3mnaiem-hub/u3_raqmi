@@ -239,27 +239,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Flexible(
+                      const SizedBox(width: 10),
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              l10n.appName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: isAr
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Text(
+                                l10n.appName,
+                                maxLines: 1,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
-                            Text(
-                              l10n.appSubtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontSize: 11,
-                                color: theme.colorScheme.onSurfaceVariant,
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: isAr
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Text(
+                                l10n.appSubtitle,
+                                maxLines: 1,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontSize: 10.5,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ],
@@ -360,21 +372,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         borderRadius: 16,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
+                                          vertical: 2,
                                         ),
                                         child: TextField(
                                           controller: _searchCtrl,
                                           onChanged: _runSearch,
+                                          style: const TextStyle(fontSize: 12.5),
                                           decoration: InputDecoration(
                                             border: InputBorder.none,
-                                            icon: const Icon(
+                                            isDense: true,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                              vertical: 10,
+                                            ),
+                                            prefixIcon: const Icon(
                                               Icons.search,
-                                              size: 20,
+                                              size: 18,
+                                            ),
+                                            prefixIconConstraints:
+                                                const BoxConstraints(
+                                              minWidth: 28,
+                                              minHeight: 28,
                                             ),
                                             suffixIcon: _query.isNotEmpty
                                                 ? IconButton(
                                                     icon: const Icon(
                                                       Icons.clear,
-                                                      size: 18,
+                                                      size: 16,
                                                     ),
                                                     onPressed: () {
                                                       _searchCtrl.clear();
@@ -383,8 +407,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                                   )
                                                 : null,
                                             hintText: isAr
-                                                ? 'بحث ذكي في العناوين والنصوص…'
-                                                : 'Smart search in titles & OCR text…',
+                                                ? 'بحث ذكي في العناوين والنصوص'
+                                                : 'Smart search in titles & text',
+                                            hintStyle: TextStyle(
+                                              fontSize: 11,
+                                              color: theme
+                                                  .colorScheme.onSurfaceVariant,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -584,21 +613,34 @@ class _DocumentCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      doc.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: isAr
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Text(
+                        doc.title,
+                        maxLines: 1,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${dateFmt.format(doc.updatedAt)} • ${l10n.pagesCount(doc.pageCount)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: isAr
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Text(
+                        '${dateFmt.format(doc.updatedAt)} • ${l10n.pagesCount(doc.pageCount)}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 11,
+                              color:
+                                  Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                      ),
                     ),
                   ],
                 ),

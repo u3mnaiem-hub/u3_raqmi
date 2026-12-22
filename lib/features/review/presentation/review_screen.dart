@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -545,25 +546,85 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       );
       if (res.type != ResultType.done && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تعذر فتح تطبيق Word تلقائياً (${res.message}) — يمكنك مشاركة الملف وفتحه بـ Word.',
-            ),
-            action: SnackBarAction(
-              label: 'مشاركة',
-              onPressed: () => Share.shareXFiles([XFile(file.path)]),
-            ),
-          ),
-        );
+        await _showWordNotInstalledDialog();
       }
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر فتح الملف في Word: $e')),
-      );
+      await _showWordNotInstalledDialog();
     } finally {
       if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _showWordNotInstalledDialog() async {
+    const wordPlayStoreUrl =
+        'https://play.google.com/store/apps/details?id=com.microsoft.office.word';
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+
+    final wantsDownload = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(
+          Icons.description_outlined,
+          size: 36,
+          color: Color(0xFF0EA5E9),
+        ),
+        title: Text(
+          isAr ? 'تطبيق Word غير مثبت على هاتفك' : 'Word App Not Installed',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isAr
+                  ? 'ننصحك بتنزيل تطبيق Microsoft Word مجاناً لتعديل الملفات بملء الشاشة وبكامل التنسيق:'
+                  : 'We recommend installing Microsoft Word (free) for the best full-screen editing experience:',
+            ),
+            const SizedBox(height: 10),
+            const SelectableText(
+              wordPlayStoreUrl,
+              style: TextStyle(
+                fontSize: 12,
+                color: Color(0xFF0EA5E9),
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(isAr ? 'تجاهل (سأعدل هنا)' : 'Skip (edit here)'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.download_outlined, size: 18),
+            label: Text(isAr ? 'تنزيل Word الآن' : 'Install Word'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return;
+    if (wantsDownload == true) {
+      await launchUrl(
+        Uri.parse(wordPlayStoreUrl),
+        mode: LaunchMode.externalApplication,
+      );
+    } else {
+      // User chose not to install Word -> show the requested playful message & open in-app editor!
+      setState(() => _showStyledPreview = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text(
+            isAr
+                ? 'براحتك.. ذنبك على جنبك 😄 — تم فتح شاشة التعديل داخل التطبيق'
+                : 'Up to you! Opening the in-app editor instead.',
+          ),
+        ),
+      );
     }
   }
 
@@ -1028,8 +1089,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     ExportFormattingOptions fmt,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final headingColor =
-        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0F4C5C);
+    final customColor = Color(
+      int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
+    );
+    final headingColor = isDark
+        ? Color.lerp(customColor, Colors.white, 0.35)!
+        : customColor;
     int paraCounter = 0;
 
     return Padding(
@@ -1133,14 +1198,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   final isCallout = block.type == BlockType.annotation;
                   final styleHeading =
                       isHeading && fmt.styleHeadingsColorUnderline;
-                  final hColor = switch (block.fontSizeClass) {
-                    FontSizeClass.title =>
-                      isDark ? const Color(0xFF38BDF8) : const Color(0xFF0F4C5C),
-                    FontSizeClass.large =>
-                      isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
-                    _ =>
-                      isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0E7490),
-                  };
+                  final hColor = headingColor;
 
                   final inlineSpans = RichMarkdownParser.parseInlineSpans(text);
                   final baseStyle = isHeading

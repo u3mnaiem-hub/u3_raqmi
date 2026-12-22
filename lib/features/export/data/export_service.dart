@@ -65,11 +65,23 @@ class ExportService {
       );
     }
 
-    final dir = await getApplicationDocumentsDirectory();
+    // Prefer shared external storage directory so Microsoft Word on Android can
+    // open the .docx directly in full Read/Write mode instead of Read-Only!
+    Directory dir;
+    try {
+      final ext = await getExternalStorageDirectory();
+      dir = ext ?? await getApplicationDocumentsDirectory();
+    } catch (_) {
+      dir = await getApplicationDocumentsDirectory();
+    }
+    final outDir = Directory('${dir.path}/U3_Degitizer_Exports');
+    if (!outDir.existsSync()) {
+      await outDir.create(recursive: true);
+    }
     final safeName =
         documentTitle.replaceAll(RegExp(r'[^\w\u0600-\u06FF-]+'), '_');
     final file = File(
-      '${dir.path}/${safeName}_${DateTime.now().millisecondsSinceEpoch}.docx',
+      '${outDir.path}/${safeName}_${DateTime.now().millisecondsSinceEpoch}.docx',
     );
     await file.writeAsBytes(bytes, flush: true);
     return file;

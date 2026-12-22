@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/constants/app_constants.dart';
@@ -78,6 +78,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _visionKeyCtrl = TextEditingController();
   final _backendUrlCtrl = TextEditingController();
   final _headerTextCtrl = TextEditingController();
+  final _watermarkCtrl = TextEditingController();
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
   bool _testingKey = false;
@@ -87,7 +88,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _headerTextCtrl.text = ref.read(exportFormattingProvider).headerText;
+    final fmt = ref.read(exportFormattingProvider);
+    _headerTextCtrl.text = fmt.headerText;
+    _watermarkCtrl.text = fmt.watermarkText;
     _load();
   }
 
@@ -172,6 +175,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _visionKeyCtrl.dispose();
     _backendUrlCtrl.dispose();
     _headerTextCtrl.dispose();
+    _watermarkCtrl.dispose();
     _modelCtrl.dispose();
     super.dispose();
   }
@@ -461,6 +465,81 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       fmt.copyWith(styleHeadingsColorUnderline: v),
                     ),
                   ),
+                  if (fmt.styleHeadingsColorUnderline)
+                    ListTile(
+                      title: Text(
+                        isAr ? 'لون العناوين' : 'Headings Color',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: ExportFormattingOptions.headingColorPalette
+                              .map((hex) {
+                            final colorVal =
+                                Color(int.parse('0xFF$hex'));
+                            final selected =
+                                fmt.headingColorHex.toUpperCase() ==
+                                    hex.toUpperCase();
+                            return GestureDetector(
+                              onTap: () => updateFmt(
+                                fmt.copyWith(headingColorHex: hex),
+                              ),
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: colorVal,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: selected
+                                        ? Colors.white
+                                        : Colors.black26,
+                                    width: selected ? 3 : 1,
+                                  ),
+                                  boxShadow: selected
+                                      ? [
+                                          BoxShadow(
+                                            color: colorVal.withOpacity(0.55),
+                                            blurRadius: 8,
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: selected
+                                    ? const Icon(
+                                        Icons.check,
+                                        color: Colors.white,
+                                        size: 16,
+                                      )
+                                    : null,
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                    child: TextField(
+                      controller: _watermarkCtrl,
+                      onChanged: (v) =>
+                          updateFmt(fmt.copyWith(watermarkText: v)),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.branding_watermark_outlined),
+                        labelText: isAr
+                            ? 'علامة مائية بالورب على كل صفحة (اختياري)'
+                            : 'Diagonal page watermark (optional)',
+                        hintText: isAr
+                            ? 'مثال: سري / نسخة تجريبية / اسمك…'
+                            : 'e.g. CONFIDENTIAL / Draft…',
+                      ),
+                    ),
+                  ),
                   SwitchListTile(
                     title: Text(
                       isAr
@@ -646,24 +725,164 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 20),
 
-            // About App Section (عن التطبيق)
-            GlassContainer(
-              borderRadius: 20,
-              child: ListTile(
-                leading: const Icon(Icons.info_outline_rounded),
-                title: Text(
-                  isAr ? 'عن التطبيق' : 'About App',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+            // Dedicated standalone Dark-Blue "About App" card — ALWAYS OPEN (not collapsed)
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF0A2240), Color(0xFF103766)],
                 ),
-                subtitle: Text(
-                  isAr
-                      ? 'نبذة عن التطبيق • المطور: يسرى عبدالنعيم'
-                      : 'App overview • Developer: Yousry Abdelnaeem',
+                border: Border.all(
+                  color: const Color(0xFF38BDF8).withOpacity(0.45),
+                  width: 1.2,
                 ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/about'),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF0A2240).withOpacity(0.35),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        color: Color(0xFF38BDF8),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isAr ? 'عن التطبيق' : 'About App',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    isAr
+                        ? 'تطبيق U3 لتحويل الصور النصية وملفات PDF (عربي وإنجليزي) إلى ملفات Word و PDF وصور منسّقة وقابلة للتعديل بدقة عالية.'
+                        : 'U3 Degitizer converts Arabic & English paper photos and PDFs into formatted, editable Word, PDF, and Image documents.',
+                    style: const TextStyle(
+                      color: Color(0xFFE2E8F0),
+                      fontSize: 12.5,
+                      height: 1.55,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFF38BDF8).withOpacity(0.3),
+                      ),
+                    ),
+                    child: Text(
+                      isAr
+                          ? 'برجاء ارسال تعديلاتك للتطبيق التجريبى للمطور على الايميل المكتوب'
+                          : 'Please send your feedback and edits for this beta app to the developer email below.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Color(0xFFFDE68A),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const Divider(color: Colors.white24, height: 22),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.person_outline,
+                        color: Colors.white70,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isAr ? 'المطور:' : 'Developer:',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        isAr ? 'يسرى عبدالنعيم' : 'Yousry Abdelnaeem',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.email_outlined,
+                        color: Colors.white70,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isAr ? 'الإيميل:' : 'Email:',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const Spacer(),
+                      const SelectableText(
+                        'u3mnaiem@gmail.com',
+                        style: TextStyle(
+                          color: Color(0xFF7DD3FC),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFF38BDF8)),
+                    ),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        const ClipboardData(text: 'u3mnaiem@gmail.com'),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isAr
+                                ? 'تم نسخ الإيميل: u3mnaiem@gmail.com'
+                                : 'Copied email: u3mnaiem@gmail.com',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_outlined, size: 16),
+                    label: Text(
+                      isAr ? 'نسخ إيميل المطور' : 'Copy Developer Email',
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

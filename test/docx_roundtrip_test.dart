@@ -55,6 +55,8 @@ void main() {
             headerMode: PageHeaderMode.firstPageOnly,
             headerText: 'ترويسة الصفحة الأولى',
             styleHeadingsColorUnderline: true,
+            headingColorHex: 'B91C1C',
+            watermarkText: 'نسخة تجريبية',
             addPageBorder: true,
             autoNumberPages: true,
             includeDateTimeFooter: true,
@@ -87,7 +89,10 @@ void main() {
       expect(footerXml, contains('U3 Degitizer'));
       expect(footerXml, contains('<w:jc w:val="left"/>'));
       expect(footerXml, contains('PAGE'));
+      expect(docXml, contains('w:color w:val="B91C1C"'));
       expect(headerXml, contains('ترويسة الصفحة الأولى'));
+      expect(headerXml, contains('نسخة تجريبية'));
+      expect(headerXml, contains('rotation:315'));
     });
   });
 }

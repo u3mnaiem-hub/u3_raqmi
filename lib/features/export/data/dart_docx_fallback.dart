@@ -74,8 +74,10 @@ class DartDocxFallback {
     final hasExistingPageNumbers = pages.any(
       (p) => p.blocks.any((b) => b.type == BlockType.pageNumber),
     );
-    final hasHeader =
+    final hasHeaderText =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
+    final hasWatermark = fmt.watermarkText.trim().isNotEmpty;
+    final hasHeaderPart = hasHeaderText || hasWatermark;
 
     final mediaFiles = <String, Uint8List>{};
     final mediaRelIds = <String, String>{}; // path -> rId
@@ -83,7 +85,8 @@ class DartDocxFallback {
     final documentXml = _buildDocumentXml(
       pages: pages,
       options: options,
-      hasHeader: hasHeader,
+      hasHeaderText: hasHeaderText,
+      hasWatermark: hasWatermark,
       mediaFiles: mediaFiles,
       mediaRelIds: mediaRelIds,
     );
@@ -92,7 +95,7 @@ class DartDocxFallback {
       _xmlFile(
         '[Content_Types].xml',
         _buildContentTypesXml(
-          hasHeader: hasHeader,
+          hasHeader: hasHeaderPart,
           hasPngMedia: mediaFiles.isNotEmpty,
         ),
       ),
@@ -102,7 +105,7 @@ class DartDocxFallback {
       _xmlFile(
         'word/_rels/document.xml.rels',
         _buildDocumentRelsXml(
-          hasHeader: hasHeader,
+          hasHeader: hasHeaderPart,
           mediaRelIds: mediaRelIds,
         ),
       ),
@@ -116,9 +119,18 @@ class DartDocxFallback {
         ),
       ),
     );
-    if (hasHeader) {
+    archive.addFile(_xmlFile('word/settings.xml', _settingsXml));
+    archive.addFile(_xmlFile('word/styles.xml', _stylesXml));
+    if (hasHeaderPart) {
       archive.addFile(
-        _xmlFile('word/header1.xml', _buildHeaderXml(options: options)),
+        _xmlFile(
+          'word/header1.xml',
+          _buildHeaderXml(
+            options: options,
+            includeHeaderText: hasHeaderText,
+            includeWatermark: hasWatermark,
+          ),
+        ),
       );
     }
     for (final entry in mediaFiles.entries) {
@@ -137,16 +149,52 @@ class DartDocxFallback {
     return ArchiveFile(path, bytes.length, bytes);
   }
 
-  String _buildHeaderXml({required ExportOptions options}) {
+  String _buildHeaderXml({
+    required ExportOptions options,
+    required bool includeHeaderText,
+    required bool includeWatermark,
+  }) {
     final text = options.formatting.headerText.trim();
     final dir = BidiUtils.inferDirection(text);
     final isRtl = dir == 'rtl';
-    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    final headingColor = options.formatting.headingColorHex;
+    final wm = _esc(options.formatting.watermarkText.trim());
+    final wmFont = _esc(options.arabicFontFamily);
+
+    final sb = StringBuffer();
+    if (includeHeaderText && text.isNotEmpty) {
+      sb.write(
+        '<w:p><w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="center"/>'
+        '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/></w:pBdr></w:pPr>'
+        '${_buildRunsXml(text, dir, options, 20, isBold: true, isStrike: false, hexColor: headingColor)}'
+        '</w:p>',
+      );
+    }
+
+    if (includeWatermark && wm.isNotEmpty) {
+      // Single large diagonal faint-gray Word VML watermark filling the page without repeating
+      sb.write('''
   <w:p>
-    <w:pPr>${isRtl ? '<w:bidi/>' : ''}<w:jc w:val="center"/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="CCCCCC"/></w:pBdr></w:pPr>
-    ${_buildRunsXml(text, dir, options, 20, isBold: true, isStrike: false, hexColor: '0F4C5C')}
-  </w:p>
+    <w:r>
+      <w:pict>
+        <v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">
+          <v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas>
+          <v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/>
+          <v:textpath on="t" fitshape="t"/>
+          <v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>
+        </v:shapetype>
+        <v:shape id="U3WatermarkShape" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:540pt;height:140pt;rotation:315;z-index:-251658240;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="#DADADA" stroked="f">
+          <v:fill opacity=".32"/>
+          <v:textpath style="font-family:&quot;$wmFont&quot;;font-size:68pt" string="$wm"/>
+        </v:shape>
+      </w:pict>
+    </w:r>
+  </w:p>''');
+    }
+
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+  $sb
 </w:hdr>''';
   }
 
@@ -204,7 +252,8 @@ class DartDocxFallback {
   String _buildDocumentXml({
     required List<PageLayout> pages,
     required ExportOptions options,
-    required bool hasHeader,
+    required bool hasHeaderText,
+    required bool hasWatermark,
     required Map<String, Uint8List> mediaFiles,
     required Map<String, String> mediaRelIds,
   }) {
@@ -303,11 +352,7 @@ class DartDocxFallback {
 
         final String? headingColor = !styleHeading
             ? null
-            : switch (block.fontSizeClass) {
-                FontSizeClass.title => '0F4C5C',
-                FontSizeClass.large => '1D4ED8',
-                _ => '0E7490',
-              };
+            : fmt.headingColorHex;
 
         if (block.type == BlockType.paragraph &&
             lineTexts.isNotEmpty &&
@@ -400,7 +445,7 @@ class DartDocxFallback {
     final footerTwips =
         (fmt.footerHeightMm * _mmToTwips).round().clamp(280, 1800);
     final bottomTwips = math.max(marginTwips, footerTwips + 360);
-    final headerTwips = hasHeader ? math.min(marginTwips, 480) : 360;
+    final headerTwips = hasHeaderText ? math.min(marginTwips, 480) : 360;
 
     final marginXml = isExact
         ? '<w:pgMar w:top="0" w:right="0" w:bottom="$bottomTwips" w:left="0" w:header="$headerTwips" w:footer="$footerTwips"/>'
@@ -412,25 +457,28 @@ class DartDocxFallback {
 
     final pageBorderXml = fmt.addPageBorder
         ? '<w:pgBorders w:offsetFrom="page">'
-            '<w:top w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
-            '<w:left w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
-            '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
-            '<w:right w:val="single" w:sz="12" w:space="24" w:color="0F4C5C"/>'
+            '<w:top w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
+            '<w:left w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
+            '<w:bottom w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
+            '<w:right w:val="single" w:sz="12" w:space="24" w:color="${fmt.headingColorHex}"/>'
             '</w:pgBorders>'
         : '';
 
     final headerFooterRefs = StringBuffer();
-    if (hasHeader && fmt.headerMode == PageHeaderMode.firstPageOnly) {
+    if (hasHeaderText && fmt.headerMode == PageHeaderMode.firstPageOnly) {
       headerFooterRefs
           .write('<w:headerReference w:type="first" r:id="rIdHeader1"/>');
-      // Mandatory footer MUST appear on BOTH page 1 (first) and subsequent pages (default)!
+      if (hasWatermark) {
+        headerFooterRefs
+            .write('<w:headerReference w:type="default" r:id="rIdHeader1"/>');
+      }
       headerFooterRefs
           .write('<w:footerReference w:type="first" r:id="rIdFooter1"/>');
       headerFooterRefs
           .write('<w:footerReference w:type="default" r:id="rIdFooter1"/>');
       headerFooterRefs.write('<w:titlePg/>');
     } else {
-      if (hasHeader) {
+      if (hasHeaderText || hasWatermark) {
         headerFooterRefs
             .write('<w:headerReference w:type="default" r:id="rIdHeader1"/>');
       }
@@ -591,6 +639,8 @@ class DartDocxFallback {
   $extra
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>''';
   }
 
@@ -601,6 +651,12 @@ class DartDocxFallback {
     final sb = StringBuffer();
     sb.write(
       '<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>',
+    );
+    sb.write(
+      '<Relationship Id="rIdSettings1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>',
+    );
+    sb.write(
+      '<Relationship Id="rIdStyles1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
     );
     if (hasHeader) {
       sb.write(
@@ -622,4 +678,22 @@ class DartDocxFallback {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>''';
+
+  // Modern OOXML settings (Word 2013+/Mobile) with ZERO read-only / protection flags
+  static const _settingsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:zoom w:percent="100"/>
+  <w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat>
+</w:settings>''';
+
+  static const _stylesXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:pPr><w:bidi/></w:pPr>
+    <w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+  </w:style>
+</w:styles>''';
 }
