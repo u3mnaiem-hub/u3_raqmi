@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -42,9 +43,40 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   bool _cancelled = false;
   String _progressLabel = '';
   double _progressValue = 0.0;
+  Timer? _elapsedTimer;
+  int _elapsedSeconds = 0;
   String _selectedLangMode = 'ar+en'; // 'ar+en' | 'ar' | 'en'
   DocumentTypeHint _docType = DocumentTypeHint.mixed;
   FrameQualityMetrics? _lastQuality;
+
+  void _startElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedSeconds = 0;
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isProcessing) {
+        _stopElapsedTimer();
+        return;
+      }
+      setState(() => _elapsedSeconds++);
+    });
+  }
+
+  void _stopElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+  }
+
+  String get _formattedElapsed {
+    final mins = (_elapsedSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (_elapsedSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  @override
+  void dispose() {
+    _stopElapsedTimer();
+    super.dispose();
+  }
 
   Future<void> _analyzeLatest(String imagePath) async {
     try {
@@ -125,6 +157,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         _progressLabel = 'جاري تجهيز ملف PDF…';
         _progressValue = 0.25;
       });
+      _startElapsedTimer();
 
       final tempDir = await getTemporaryDirectory();
       final savedPdfPath =
@@ -180,6 +213,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       }
 
       if (!mounted) return;
+      _stopElapsedTimer();
       setState(() {
         _pages.addAll(imported);
         _directPdfPath = canUseDirectPdf ? savedPdfPath : null;
@@ -190,6 +224,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       }
     } catch (e) {
       if (!mounted) return;
+      _stopElapsedTimer();
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('تعذر استيراد ملف PDF: $e')),
@@ -249,6 +284,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       _progressLabel = 'جاري التحضير…';
       _progressValue = 0.05;
     });
+    _startElapsedTimer();
 
     try {
       final db = ref.read(appDatabaseProvider);
@@ -424,14 +460,17 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       ref.invalidate(documentsListProvider);
 
       if (_cancelled) {
+        _stopElapsedTimer();
         setState(() => _isProcessing = false);
         return;
       }
 
+      _stopElapsedTimer();
       setState(() => _isProcessing = false);
       context.pushReplacement('/review/$docId');
     } catch (e) {
       if (!mounted) return;
+      _stopElapsedTimer();
       setState(() => _isProcessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('خطأ أثناء استخراج النص: $e')),
@@ -675,6 +714,43 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                             _progressLabel,
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer
+                                  .withOpacity(0.55),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.timer_outlined,
+                                  size: 16,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _formattedElapsed,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleSmall
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 12),
                           LinearProgressIndicator(value: _progressValue),

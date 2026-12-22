@@ -67,6 +67,7 @@ class DartDocxFallback {
     required String documentTitle,
     required List<PageLayout> pages,
     required ExportOptions options,
+    Uint8List? watermarkPngBytes,
   }) {
     final archive = Archive();
     final fmt = options.formatting;
@@ -77,6 +78,9 @@ class DartDocxFallback {
     final hasHeaderText =
         fmt.headerMode != PageHeaderMode.none && fmt.headerText.trim().isNotEmpty;
     final hasWatermark = fmt.watermarkText.trim().isNotEmpty;
+    final hasWatermarkPng = hasWatermark &&
+        watermarkPngBytes != null &&
+        watermarkPngBytes.isNotEmpty;
     final hasHeaderPart = hasHeaderText || hasWatermark;
 
     final mediaFiles = <String, Uint8List>{};
@@ -96,7 +100,7 @@ class DartDocxFallback {
         '[Content_Types].xml',
         _buildContentTypesXml(
           hasHeader: hasHeaderPart,
-          hasPngMedia: mediaFiles.isNotEmpty,
+          hasPngMedia: mediaFiles.isNotEmpty || hasWatermarkPng,
         ),
       ),
     );
@@ -122,6 +126,18 @@ class DartDocxFallback {
     archive.addFile(_xmlFile('word/settings.xml', _settingsXml));
     archive.addFile(_xmlFile('word/styles.xml', _stylesXml));
     if (hasHeaderPart) {
+      if (hasWatermarkPng) {
+        archive.addFile(
+          ArchiveFile(
+            'word/media/watermark.png',
+            watermarkPngBytes.length,
+            watermarkPngBytes,
+          ),
+        );
+        archive.addFile(
+          _xmlFile('word/_rels/header1.xml.rels', _headerWatermarkRelsXml),
+        );
+      }
       archive.addFile(
         _xmlFile(
           'word/header1.xml',
@@ -129,6 +145,7 @@ class DartDocxFallback {
             options: options,
             includeHeaderText: hasHeaderText,
             includeWatermark: hasWatermark,
+            useDrawingMlWatermarkPng: hasWatermarkPng,
           ),
         ),
       );
@@ -153,6 +170,7 @@ class DartDocxFallback {
     required ExportOptions options,
     required bool includeHeaderText,
     required bool includeWatermark,
+    bool useDrawingMlWatermarkPng = false,
   }) {
     final text = options.formatting.headerText.trim();
     final dir = BidiUtils.inferDirection(text);
@@ -160,6 +178,9 @@ class DartDocxFallback {
     final headingColor = options.formatting.headingColorHex;
     final wm = _esc(options.formatting.watermarkText.trim());
     final wmFont = _esc(options.arabicFontFamily);
+    final (wMm, hMm) = options.formatting.resolvedPageSizeMm;
+    final wmCx = (wMm * 0.90 * _emuPerMm).round();
+    final wmCy = (hMm * 0.90 * _emuPerMm).round();
 
     final sb = StringBuffer();
     if (includeHeaderText && text.isNotEmpty) {
@@ -172,8 +193,37 @@ class DartDocxFallback {
     }
 
     if (includeWatermark && wm.isNotEmpty) {
-      // Single large diagonal faint-gray Word VML watermark filling the page without repeating
-      sb.write('''
+      if (useDrawingMlWatermarkPng) {
+        // Universal DrawingML behind-text PNG watermark — renders cleanly on
+        // Microsoft Word Android, Word Desktop, Google Docs, and WPS Office!
+        sb.write('''
+  <w:p>
+    <w:r>
+      <w:drawing>
+        <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658240" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">
+          <wp:simplePos x="0" y="0"/>
+          <wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>
+          <wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV>
+          <wp:extent cx="$wmCx" cy="$wmCy"/>
+          <wp:effectExtent l="0" t="0" r="0" b="0"/>
+          <wp:wrapNone/>
+          <wp:docPr id="901" name="U3DiagonalWatermark"/>
+          <a:graphic>
+            <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+              <pic:pic>
+                <pic:nvPicPr><pic:cNvPr id="901" name="watermark.png"/><pic:cNvPicPr/></pic:nvPicPr>
+                <pic:blipFill><a:blip r:embed="rIdWm1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$wmCx" cy="$wmCy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>
+              </pic:pic>
+            </a:graphicData>
+          </a:graphic>
+        </wp:anchor>
+      </w:drawing>
+    </w:r>
+  </w:p>''');
+      } else {
+        // VML fallback when running in headless test context without PDF rasterizer
+        sb.write('''
   <w:p>
     <w:r>
       <w:pict>
@@ -183,17 +233,18 @@ class DartDocxFallback {
           <v:textpath on="t" fitshape="t"/>
           <v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>
         </v:shapetype>
-        <v:shape id="U3WatermarkShape" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:540pt;height:140pt;rotation:315;z-index:-251658240;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="#DADADA" stroked="f">
-          <v:fill opacity=".32"/>
+        <v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s2049" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:540pt;height:140pt;rotation:315;z-index:-251658240;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="#C8C8C8" stroked="f">
+          <v:fill opacity=".30"/>
           <v:textpath style="font-family:&quot;$wmFont&quot;;font-size:68pt" string="$wm"/>
         </v:shape>
       </w:pict>
     </w:r>
   </w:p>''');
+      }
     }
 
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
   $sb
 </w:hdr>''';
   }
@@ -677,6 +728,11 @@ class DartDocxFallback {
   static const _rootRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>''';
+
+  static const _headerWatermarkRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdWm1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/watermark.png"/>
 </Relationships>''';
 
   // Modern OOXML settings (Word 2013+/Mobile) with ZERO read-only / protection flags

@@ -1,7 +1,7 @@
 {
   "@@locale": "ar",
-  "appName": "تطبيق U3 لتحويل الصور النصيه الى رقميه",
-  "appSubtitle": "مسح وتحويل المستندات بدقة عالية",
+  "appName": "يسرى ديجيتايزر",
+  "appSubtitle": "لتحويل الصور النصيه الى رقميه",
   "scanNewDocument": "مسح مستند جديد",
   "importFromGallery": "استيراد من المعرض",
   "importPdf": "استيراد ملف PDF",

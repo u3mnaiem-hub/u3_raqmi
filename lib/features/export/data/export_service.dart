@@ -10,6 +10,7 @@ import '../../../core/security/secure_key_storage.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../domain/export_options.dart';
 import 'dart_docx_fallback.dart';
+import 'pdf_export_service.dart';
 
 /// Exports documents to DOCX:
 /// - Uses Firebase Cloud Functions (`docx` npm library) if configured.
@@ -40,6 +41,13 @@ class ExportService {
             baseUrl.startsWith('http://')) &&
         !baseUrl.contains('YOUR_PROJECT_ID');
 
+    final Uint8List? watermarkPng =
+        options.formatting.watermarkText.trim().isNotEmpty
+            ? await PdfExportService().renderDiagonalWatermarkPng(
+                options.formatting.watermarkText,
+              )
+            : null;
+
     Uint8List bytes;
     if (hasCustomBackend) {
       try {
@@ -54,6 +62,7 @@ class ExportService {
           documentTitle: documentTitle,
           pages: pages,
           options: options,
+          watermarkPngBytes: watermarkPng,
         );
       }
     } else {
@@ -62,6 +71,7 @@ class ExportService {
         documentTitle: documentTitle,
         pages: pages,
         options: options,
+        watermarkPngBytes: watermarkPng,
       );
     }
 

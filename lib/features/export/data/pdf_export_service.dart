@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -144,7 +146,7 @@ class PdfExportService {
                     font: boldFont ?? regularFont,
                     fontSize: 78,
                     fontWeight: pw.FontWeight.bold,
-                    color: const PdfColor(0.84, 0.86, 0.88), // Faint light gray
+                    color: const PdfColor(0.78, 0.80, 0.82), // Crisp faint light gray
                   ),
                 ),
               ),
@@ -619,6 +621,68 @@ class PdfExportService {
     return file;
   }
 
+  /// Renders a single large diagonal faint-gray transparent PNG watermark using
+  /// bundled Amiri-Bold.ttf (100% proper Arabic shaping + English) so Microsoft
+  /// Word Android, Word Desktop, Google Docs, and WPS all display it cleanly!
+  Future<Uint8List?> renderDiagonalWatermarkPng(String watermarkText) async {
+    final text = watermarkText.trim();
+    if (text.isEmpty) return null;
+    try {
+      pw.Font? boldFont;
+      try {
+        final boldData = await rootBundle.load('assets/fonts/Amiri-Bold.ttf');
+        boldFont = pw.Font.ttf(boldData);
+      } catch (_) {}
+
+      final dir = BidiUtils.inferDirection(text);
+      final pdf = pw.Document();
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (_) => pw.Container(
+            color: PdfColors.white,
+            alignment: pw.Alignment.center,
+            child: pw.Transform.rotate(
+              angle: 0.68,
+              child: pw.SizedBox(
+                width: PdfPageFormat.a4.width * 0.90,
+                child: pw.FittedBox(
+                  fit: pw.BoxFit.scaleDown,
+                  child: pw.Directionality(
+                    textDirection: dir == 'rtl'
+                        ? pw.TextDirection.rtl
+                        : pw.TextDirection.ltr,
+                    child: pw.Text(
+                      text,
+                      style: pw.TextStyle(
+                        font: boldFont,
+                        fontSize: 84,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.black,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final pdfBytes = await pdf.save();
+      Uint8List? rawPng;
+      await for (final raster in Printing.raster(pdfBytes, dpi: 110)) {
+        rawPng = await raster.toPng();
+        break;
+      }
+      if (rawPng == null) return null;
+      return compute(_makeWatermarkTransparentIsolate, rawPng);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Renders the Arabic/English reconstructed document into a crisp PNG image.
   Future<File> exportImage({
     required String documentTitle,
@@ -643,4 +707,32 @@ class PdfExportService {
     }
     return file;
   }
+}
+
+/// Turns white background fully transparent (alpha=0) and dark text pixels into
+/// faint light-gray semi-transparent ink so the watermark sits softly behind text.
+Uint8List _makeWatermarkTransparentIsolate(Uint8List pngBytes) {
+  final decoded = img.decodeImage(pngBytes);
+  if (decoded == null) return pngBytes;
+
+  final out = img.Image(
+    width: decoded.width,
+    height: decoded.height,
+    numChannels: 4,
+  );
+  for (int y = 0; y < decoded.height; y++) {
+    for (int x = 0; x < decoded.width; x++) {
+      final p = decoded.getPixel(x, y);
+      final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round();
+      if (lum > 240) {
+        out.setPixelRgba(x, y, 255, 255, 255, 0);
+      } else {
+        // Faint light-gray with low alpha (~22% opacity) — readable, never blocks text
+        final strength = ((255 - lum) / 255.0).clamp(0.0, 1.0);
+        final alpha = (strength * 58).round().clamp(0, 62);
+        out.setPixelRgba(x, y, 125, 130, 138, alpha);
+      }
+    }
+  }
+  return Uint8List.fromList(img.encodePng(out));
 }
