@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -18,6 +19,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../../documents/presentation/document_providers.dart';
+import '../../export/data/pdf_export_service.dart';
 import '../../ocr/data/cloud_vision_engine.dart';
 import '../../ocr/data/gemini_ocr_engine.dart';
 import '../../ocr/data/ocr_pipeline_service.dart';
@@ -26,7 +28,7 @@ import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../domain/quality_metrics.dart';
 
-enum _AfterScanAction { scanAnother, createFile, reviewPages }
+enum _AfterScanAction { scanAnother, createFile, exportRawPdf, reviewPages }
 
 class CaptureScreen extends ConsumerStatefulWidget {
   const CaptureScreen({super.key});
@@ -130,6 +132,9 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       } else if (action == _AfterScanAction.createFile) {
         await _startOcr();
         return;
+      } else if (action == _AfterScanAction.exportRawPdf) {
+        await _exportRawPdf();
+        return;
       } else {
         return;
       }
@@ -217,6 +222,17 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                       : 'Create file now ($totalPages)',
                 ),
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    Navigator.of(ctx).pop(_AfterScanAction.exportRawPdf),
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: Text(
+                  isAr
+                      ? 'تصدير الصور كـ PDF (حفظ / مشاركة)'
+                      : 'Export raw PDF (save / share)',
+                ),
+              ),
               TextButton(
                 onPressed: () =>
                     Navigator.of(ctx).pop(_AfterScanAction.reviewPages),
@@ -229,6 +245,126 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _exportRawPdf() async {
+    if (_pages.isEmpty || _isProcessing) return;
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+
+    final saveLocally = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isAr
+                    ? 'تصدير الملف المصور بحالته الأولية (PDF)'
+                    : 'Export raw scanned pages (PDF)',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isAr
+                    ? 'يتم تجميع ${_pages.length} صفحة كما تم تصويرها تماماً قبل التحويل الرقمي أو التنسيق.'
+                    : 'Bundles ${_pages.length} page(s) as originally captured before OCR or formatting.',
+                style: Theme.of(ctx).textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                icon: const Icon(Icons.save_alt_rounded),
+                label: Text(isAr ? 'حفظ على الجهاز' : 'Save to device'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                icon: const Icon(Icons.share_outlined),
+                label: Text(isAr ? 'مشاركة خارجياً' : 'Share externally'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saveLocally == null || !mounted) return;
+
+    setState(() {
+      _isProcessing = true;
+      _cancelled = false;
+      _progressLabel =
+          isAr ? 'جاري تجهيز ملف PDF من الصور…' : 'Building raw PDF…';
+      _progressValue = 0.5;
+    });
+    _startElapsedTimer();
+
+    try {
+      final now = DateTime.now();
+      final title =
+          'مستند مصور ${now.day}-${now.month}-${now.year}_${now.hour}-${now.minute.toString().padLeft(2, '0')}';
+      final file = await PdfExportService().exportRawImagesPdf(
+        documentTitle: title,
+        imagePaths: List<String>.from(_pages),
+        directPdfPath: _directPdfPath,
+      );
+
+      if (!mounted) return;
+      _stopElapsedTimer();
+      setState(() => _isProcessing = false);
+
+      if (saveLocally) {
+        final bytes = await file.readAsBytes();
+        final fileName =
+            'u3_raqmi_raw_${DateTime.now().millisecondsSinceEpoch}.pdf';
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: isAr ? 'حفظ ملف PDF على الجهاز' : 'Save PDF to device',
+          fileName: fileName,
+          bytes: bytes,
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              savedPath != null
+                  ? (isAr
+                      ? 'تم حفظ ملف PDF بنجاح: $savedPath'
+                      : 'PDF saved: $savedPath')
+                  : (isAr
+                      ? 'تم حفظ نسخة داخل ملفات التطبيق: ${file.path}'
+                      : 'Saved inside app storage: ${file.path}'),
+            ),
+            action: SnackBarAction(
+              label: isAr ? 'مشاركة' : 'Share',
+              onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            ),
+          ),
+        );
+      } else {
+        await Share.shareXFiles(
+          [XFile(file.path)],
+          text: isAr ? 'ملف PDF مصور عبر يسرى ديجيتايزر' : 'Scanned PDF',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _stopElapsedTimer();
+      setState(() => _isProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr ? 'تعذر تصدير ملف PDF: $e' : 'Failed to export PDF: $e',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _pickFromGallery() async {
@@ -801,6 +937,19 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                             onPressed: _isProcessing ? null : _startOcr,
                             icon: const Icon(Icons.text_snippet_outlined),
                             label: Text('${l10n.startOcr} (${_pages.length})'),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _isProcessing ? null : _exportRawPdf,
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: Text(
+                              isAr
+                                  ? 'تصدير الصور كـ PDF (${_pages.length})'
+                                  : 'Export raw PDF (${_pages.length})',
+                            ),
                           ),
                         ),
                         const SizedBox(height: 8),

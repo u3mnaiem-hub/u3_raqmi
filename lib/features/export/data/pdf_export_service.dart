@@ -1347,6 +1347,84 @@ class PdfExportService {
     }
     return file;
   }
+
+  /// Exports raw captured/imported page images directly into a multi-page PDF
+  /// without OCR, digitization, or layout formatting.
+  Future<File> exportRawImagesPdf({
+    required String documentTitle,
+    required List<String> imagePaths,
+    String? directPdfPath,
+  }) async {
+    final safeName =
+        documentTitle.replaceAll(RegExp(r'[^\w\u0600-\u06FF-]+'), '_');
+    final dir = await getApplicationDocumentsDirectory();
+    final outFile = File(
+      '${dir.path}/${safeName}_raw_${DateTime.now().millisecondsSinceEpoch}.pdf',
+    );
+
+    if (directPdfPath != null && File(directPdfPath).existsSync()) {
+      return File(directPdfPath).copy(outFile.path);
+    }
+
+    final (regularFont, _) = await _loadAmiriFonts();
+    final pdf = pw.Document(
+      title: documentTitle,
+      author: ExportFormattingOptions.mandatoryFooterText,
+    );
+
+    int addedPages = 0;
+    for (final path in imagePaths) {
+      if (path.toLowerCase().endsWith('.pdf')) continue;
+      final imgFile = File(path);
+      if (!imgFile.existsSync()) continue;
+      final rawBytes = await imgFile.readAsBytes();
+      if (rawBytes.isEmpty) continue;
+
+      final memImage = pw.MemoryImage(rawBytes);
+      final isLandscape = memImage.width != null &&
+          memImage.height != null &&
+          memImage.width! > memImage.height!;
+      final pageFormat =
+          isLandscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4;
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: pageFormat,
+          margin: const pw.EdgeInsets.all(8),
+          build: (_) => pw.Column(
+            children: [
+              pw.Expanded(
+                child: pw.Center(
+                  child: pw.Image(memImage, fit: pw.BoxFit.contain),
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Align(
+                alignment: pw.Alignment.centerLeft,
+                child: pw.Text(
+                  ExportFormattingOptions.mandatoryFooterText,
+                  style: pw.TextStyle(
+                    font: regularFont,
+                    fontSize: 7.5,
+                    color: _footerGrey,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      addedPages++;
+    }
+
+    if (addedPages == 0) {
+      throw StateError('لا توجد صور صالحة لتصديرها كملف PDF.');
+    }
+
+    final bytes = await pdf.save();
+    await outFile.writeAsBytes(bytes, flush: true);
+    return outFile;
+  }
 }
 
 /// Turns white background fully transparent (alpha=0) and dark text pixels into
