@@ -26,6 +26,8 @@ import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
 import '../domain/quality_metrics.dart';
 
+enum _AfterScanAction { scanAnother, createFile, reviewPages }
+
 class CaptureScreen extends ConsumerStatefulWidget {
   const CaptureScreen({super.key});
 
@@ -86,20 +88,147 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   }
 
   Future<void> _captureFromCamera({int? replaceIndex}) async {
-    final file = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 95,
-    );
-    if (file != null) {
+    // Retaking a specific existing page: capture once and return to the list.
+    if (replaceIndex != null) {
+      final file = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 95,
+      );
+      if (file != null && mounted) {
+        setState(() {
+          if (replaceIndex < _pages.length) {
+            _pages[replaceIndex] = file.path;
+          } else {
+            _pages.add(file.path);
+          }
+        });
+        await _analyzeLatest(file.path);
+      }
+      return;
+    }
+
+    // Multi-page scanning loop: after each captured page, ask the user
+    // whether to scan another page in the same file or create the file now.
+    while (mounted) {
+      final file = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 95,
+      );
+      if (file == null || !mounted) return;
+
       setState(() {
-        if (replaceIndex != null && replaceIndex < _pages.length) {
-          _pages[replaceIndex] = file.path;
-        } else {
-          _pages.add(file.path);
-        }
+        _pages.add(file.path);
       });
       await _analyzeLatest(file.path);
+      if (!mounted) return;
+
+      final action = await _showAfterScanDialog(file.path, _pages.length);
+      if (!mounted) return;
+
+      if (action == _AfterScanAction.scanAnother) {
+        continue;
+      } else if (action == _AfterScanAction.createFile) {
+        await _startOcr();
+        return;
+      } else {
+        return;
+      }
     }
+  }
+
+  Future<_AfterScanAction?> _showAfterScanDialog(
+    String imagePath,
+    int totalPages,
+  ) {
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final quality = _lastQuality;
+    final hasIssue = quality != null && !quality.isAcceptable;
+
+    return showDialog<_AfterScanAction>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(
+              Icons.document_scanner_outlined,
+              color: Color(0xFF0EA5E9),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isAr
+                    ? 'تم مسح الصفحة رقم $totalPages'
+                    : 'Page $totalPages scanned',
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (File(imagePath).existsSync())
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.file(
+                    File(imagePath),
+                    height: 150,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Text(
+                isAr
+                    ? 'عدد الصفحات الممسوحة في هذا الملف: $totalPages.\nهل تريد متابعة مسح صفحة أخرى أم إنشاء الملف الآن؟'
+                    : 'Pages scanned in this file: $totalPages.\nWould you like to scan another page or create the file now?',
+                textAlign: TextAlign.center,
+              ),
+              if (hasIssue) ...[
+                const SizedBox(height: 8),
+                Text(
+                  isAr
+                      ? 'ملاحظة: جودة الصورة منخفضة نسبياً (${(quality.overallScore * 100).round()}%). يمكنك إعادة تصويرها من قائمة الصفحات.'
+                      : 'Note: Image quality is relatively low (${(quality.overallScore * 100).round()}%). You can retake it from the pages list.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Colors.orange,
+                      ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () =>
+                    Navigator.of(ctx).pop(_AfterScanAction.scanAnother),
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: Text(
+                  isAr ? 'متابعة لمسح صفحة أخرى' : 'Scan another page',
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    Navigator.of(ctx).pop(_AfterScanAction.createFile),
+                icon: const Icon(Icons.check_circle_outline),
+                label: Text(
+                  isAr
+                      ? 'إنشاء الملف الآن ($totalPages)'
+                      : 'Create file now ($totalPages)',
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.of(ctx).pop(_AfterScanAction.reviewPages),
+                child: Text(
+                  isAr ? 'مراجعة وترتيب الصفحات' : 'Review & reorder pages',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _pickFromGallery() async {
@@ -683,7 +812,13 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
                               onPressed:
                                   _isProcessing ? null : _captureFromCamera,
                               icon: const Icon(Icons.camera_alt),
-                              label: Text(l10n.scanNewDocument),
+                              label: Text(
+                                _pages.isEmpty
+                                    ? l10n.scanNewDocument
+                                    : (isAr
+                                        ? 'مسح صفحة أخرى'
+                                        : 'Scan another page'),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
