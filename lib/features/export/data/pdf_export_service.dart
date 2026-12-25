@@ -224,13 +224,8 @@ class PdfExportService {
       }
 
       return pw.Container(
-        padding: const pw.EdgeInsets.only(bottom: 6),
+        padding: const pw.EdgeInsets.only(bottom: 4),
         margin: const pw.EdgeInsets.only(bottom: 8),
-        decoration: const pw.BoxDecoration(
-          border: pw.Border(
-            bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.6),
-          ),
-        ),
         child: pw.Directionality(
           textDirection: pw.TextDirection.ltr,
           child: pw.Row(
@@ -389,11 +384,17 @@ class PdfExportService {
       );
     }
 
-    pw.Widget? buildOverflowHeaderLogoOverlay(PdfPageFormat format) {
+    pw.Widget? buildOverflowHeaderLogoOverlay(
+      PdfPageFormat format, {
+      bool insideBorder = false,
+    }) {
       if (!headerLogoOverflow || logoBytes == null) return null;
       final hPt = fmt.headerLogoSizeMm.clamp(16.0, 45.0) * PdfPageFormat.mm;
+      final topPt = (fmt.addPageBorder && !insideBorder)
+          ? (marginPt * 0.5) + 3.5 * PdfPageFormat.mm
+          : 4 * PdfPageFormat.mm;
       return pw.Positioned(
-        top: 4 * PdfPageFormat.mm,
+        top: topPt,
         left: 0,
         right: 0,
         child: pw.Center(
@@ -498,7 +499,10 @@ class PdfExportService {
             )
           : null;
       final wmWidget = buildWatermarkOverlay(pageFormat);
-      final overflowLogoWidget = buildOverflowHeaderLogoOverlay(pageFormat);
+      final overflowLogoWidget = buildOverflowHeaderLogoOverlay(
+        pageFormat,
+        insideBorder: !smartReflow && options.mode == ExportLayoutMode.exactPosition,
+      );
       final overflowQrWidget = buildOverflowFooterQrOverlay(
         pageFormat,
         allowQrOverflowOnPage: allowQrOnPage,
@@ -574,6 +578,9 @@ class PdfExportService {
                               : pw.TextDirection.ltr,
                           child: pw.Text(
                             text,
+                            textAlign: block.direction == 'rtl'
+                                ? pw.TextAlign.right
+                                : pw.TextAlign.left,
                             style: pw.TextStyle(
                               font: isHeading
                                   ? (boldFont ?? regularFont)
@@ -614,6 +621,7 @@ class PdfExportService {
             overflowQrWidget != null;
         pdf.addPage(
           pw.MultiPage(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
             pageTheme: pw.PageTheme(
               pageFormat: pageFormat,
               margin: pw.EdgeInsets.all(marginPt),
@@ -760,10 +768,15 @@ class PdfExportService {
                   isHeading ? baseBodyPt * 1.18 : baseBodyPt,
               };
 
+              final inferredDir = BidiUtils.inferDirection(
+                text,
+                fallback: block.direction == 'ltr' ? 'ltr' : 'rtl',
+              );
+              final isRtl = inferredDir == 'rtl';
               final textAlign = isTitle
                   ? pw.TextAlign.center
-                  : pw.TextAlign.start;
-              final textDir = block.direction == 'rtl'
+                  : (isRtl ? pw.TextAlign.right : pw.TextAlign.left);
+              final textDir = isRtl
                   ? pw.TextDirection.rtl
                   : pw.TextDirection.ltr;
 
@@ -826,9 +839,12 @@ class PdfExportService {
                 );
               }
 
-              final richWidget = pw.Directionality(
-                textDirection: textDir,
-                child: textContent,
+              final richWidget = pw.SizedBox(
+                width: double.infinity,
+                child: pw.Directionality(
+                  textDirection: textDir,
+                  child: textContent,
+                ),
               );
 
               if (useTitleBanner) {

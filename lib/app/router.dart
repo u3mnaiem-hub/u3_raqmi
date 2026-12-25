@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 
 import '../features/capture/presentation/capture_screen.dart';
+import '../features/dictation/presentation/voice_dictation_screen.dart';
 import '../features/documents/presentation/home_screen.dart';
 import '../features/review/presentation/review_screen.dart';
 import '../features/settings/presentation/about_screen.dart';
@@ -17,6 +18,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/capture',
       builder: (_, __) => const CaptureScreen(),
+    ),
+    GoRoute(
+      path: '/dictate',
+      builder: (_, __) => const VoiceDictationScreen(),
     ),
     GoRoute(
       path: '/review/:id',

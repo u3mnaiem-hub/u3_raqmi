@@ -94,6 +94,64 @@ class GeminiOcrEngine implements OcrEngine {
     return pages;
   }
 
+  /// Transcribes recorded or imported audio into clean, punctuated, structured
+  /// Rich Markdown pages ready to review and export to Word/PDF.
+  Future<List<PageLayout>> runAudioDictation({
+    required Uint8List audioBytes,
+    required String mimeType,
+    required OcrRequestContext context,
+  }) async {
+    final apiKey = await _effectiveGeminiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      throw const AppFailure('No Gemini API key configured.', code: 'no_key');
+    }
+    final modelId =
+        await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+
+    final langHint = context.expectedLanguages.length == 1
+        ? (context.expectedLanguages.first == 'ar'
+            ? 'Arabic only (keep English proper nouns if spoken)'
+            : 'English only')
+        : 'Arabic and English (preserve each spoken language naturally)';
+
+    final prompt = '''
+You are an expert professional transcriptionist and document editor.
+Transcribe the attached audio recording faithfully in: $langHint.
+
+Formatting rules:
+- Produce clean, well-punctuated text organized into readable paragraphs.
+- Remove filler sounds (uh, um, اممم، يعني غير المقصودة) gently without losing any meaning, names, numbers, dates, or legal/technical terms.
+- Use Rich Markdown hierarchy where natural:
+  - `# Title` only if the speaker announces a document title.
+  - `## Section Heading` for clear new sections/topics.
+  - `- item` or `1. item` for spoken bullet points or numbered lists.
+  - `**key phrase**` sparingly for explicitly emphasized terms.
+  - Insert `[[PAGE_BREAK]]` only if the speaker explicitly says "صفحة جديدة" or "new page".
+- Do NOT add commentary, introductions, or notes about the audio. Return ONLY the formatted document content.
+''';
+
+    final rawMarkdown = await _callGeminiText(
+      apiKey: apiKey,
+      modelId: modelId,
+      mimeType: mimeType,
+      dataBytes: audioBytes,
+      prompt: prompt,
+      timeout: const Duration(seconds: 150),
+    );
+
+    final pages = RichMarkdownParser.parseMultiPage(
+      rawMarkdown,
+      engineUsed: 'gemini-voice',
+    );
+    if (pages.isEmpty) {
+      throw const AppFailure(
+        'Gemini returned empty transcription.',
+        code: 'empty_pages',
+      );
+    }
+    return pages;
+  }
+
   @override
   Future<OcrEngineResult> runPass1({
     required Uint8List imageBytes,

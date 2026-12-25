@@ -445,7 +445,8 @@ class DartDocxFallback {
           (hMmLogo * headerLogoAspect).clamp(14.0, math.max(30.0, wMm * 0.55));
       final logoCx = (wMmLogo * _emuPerMm).round();
       final logoCy = (hMmLogo * _emuPerMm).round();
-      final topOffsetEmu = (4.0 * _emuPerMm).round();
+      final topOffsetMm = fmt.addPageBorder ? 11.5 : 4.0;
+      final topOffsetEmu = (topOffsetMm * _emuPerMm).round();
       sb.write('''
   <w:p>
     <w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>

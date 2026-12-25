@@ -38,8 +38,19 @@ class PageOverlayViewer extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (File(path).existsSync())
+              if (path.isNotEmpty && File(path).existsSync())
                 Image.file(File(path), fit: BoxFit.contain)
+              else if (path.isEmpty)
+                const Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.mic_none_rounded, size: 56),
+                      SizedBox(height: 10),
+                      Text('مستند مُنشأ بالإملاء الصوتي'),
+                    ],
+                  ),
+                )
               else
                 const Center(child: Icon(Icons.image_not_supported_outlined, size: 48)),
               if (viewMode == ImageViewMode.overlay)

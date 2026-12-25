@@ -561,10 +561,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => context.push('/capture'),
-          icon: const Icon(Icons.camera_alt_outlined),
-          label: Text(l10n.scanNewDocument),
+        floatingActionButton: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            FloatingActionButton.extended(
+              heroTag: 'dictate_fab',
+              onPressed: () => context.push('/dictate'),
+              icon: const Icon(Icons.mic_rounded),
+              label: Text(isAr ? 'إملاء صوتي جديد' : 'Voice dictation'),
+            ),
+            const SizedBox(height: 10),
+            FloatingActionButton.extended(
+              heroTag: 'scan_fab',
+              onPressed: () => context.push('/capture'),
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: Text(l10n.scanNewDocument),
+            ),
+          ],
         ),
       ),
     );
