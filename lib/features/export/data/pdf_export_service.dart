@@ -40,6 +40,18 @@ class PdfExportService {
     return (_cachedRegularFont, _cachedBoldFont);
   }
 
+  /// Public helper returning the rendered PDF bytes for full-screen preview.
+  Future<Uint8List> buildPdfBytes({
+    required String documentTitle,
+    required List<PageLayout> pages,
+    required ExportOptions options,
+  }) =>
+      _buildPdfBytes(
+        documentTitle: documentTitle,
+        pages: pages,
+        options: options,
+      );
+
   Future<Uint8List> _buildPdfBytes({
     required String documentTitle,
     required List<PageLayout> pages,
@@ -50,10 +62,11 @@ class PdfExportService {
     final fmt = options.formatting;
     final tpl = fmt.template;
     final smartReflow = fmt.smartReflowLayout;
-    final baseBodyPt = fmt.bodyFontSizePt.clamp(8.5, 18.0);
-    final lineSpacingPt =
-        (baseBodyPt * (fmt.lineSpacing.clamp(1.0, 2.2) - 1.0) * 1.15)
-            .clamp(0.0, 24.0);
+    final baseBodyPt = fmt.bodyFontSizePt.clamp(6.0, 24.0);
+    final rawSpacing = fmt.lineSpacing.clamp(0.5, 2.5);
+    final lineSpacingPt = rawSpacing <= 0.5
+        ? 0.0
+        : (baseBodyPt * (rawSpacing - 0.5) * 0.75).clamp(0.0, 28.0);
     final nowStr = DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now());
     final headingColor = PdfColor.fromInt(
       int.tryParse('0xFF${fmt.headingColorHex}') ?? 0xFF0F4C5C,
@@ -774,7 +787,11 @@ class PdfExportService {
               );
               final isRtl = inferredDir == 'rtl';
               final textAlign = isTitle
-                  ? pw.TextAlign.center
+                  ? switch (fmt.titleAlignment) {
+                      HorizontalSlot.left => pw.TextAlign.left,
+                      HorizontalSlot.center => pw.TextAlign.center,
+                      HorizontalSlot.right => pw.TextAlign.right,
+                    }
                   : (isRtl ? pw.TextAlign.right : pw.TextAlign.left);
               final textDir = isRtl
                   ? pw.TextDirection.rtl

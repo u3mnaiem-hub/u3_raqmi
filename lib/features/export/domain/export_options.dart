@@ -127,7 +127,8 @@ class ExportFormattingOptions {
     this.smartReflowLayout = true,
     this.template = DocumentTemplate.smartReport,
     this.bodyFontSizePt = 11.0,
-    this.lineSpacing = 1.3,
+    this.lineSpacing = 1.0,
+    this.titleAlignment = HorizontalSlot.center,
     this.paperSize = PaperSizeOption.a4,
     this.orientation = PageOrientationOption.portrait,
     this.marginMm = 16.0,
@@ -193,6 +194,7 @@ class ExportFormattingOptions {
   final DocumentTemplate template;
   final double bodyFontSizePt;
   final double lineSpacing;
+  final HorizontalSlot titleAlignment;
   final PaperSizeOption paperSize;
   final PageOrientationOption orientation;
   final double marginMm;
@@ -599,6 +601,7 @@ class ExportFormattingOptions {
     DocumentTemplate? template,
     double? bodyFontSizePt,
     double? lineSpacing,
+    HorizontalSlot? titleAlignment,
     PaperSizeOption? paperSize,
     PageOrientationOption? orientation,
     double? marginMm,
@@ -645,6 +648,7 @@ class ExportFormattingOptions {
       template: template ?? this.template,
       bodyFontSizePt: bodyFontSizePt ?? this.bodyFontSizePt,
       lineSpacing: lineSpacing ?? this.lineSpacing,
+      titleAlignment: titleAlignment ?? this.titleAlignment,
       paperSize: paperSize ?? this.paperSize,
       orientation: orientation ?? this.orientation,
       marginMm: marginMm ?? this.marginMm,
@@ -698,6 +702,7 @@ class ExportFormattingOptions {
         'template': template.name,
         'bodyFontSizePt': bodyFontSizePt,
         'lineSpacing': lineSpacing,
+        'titleAlignment': titleAlignment.name,
         'paperSize': paperSize.name,
         'orientation': orientation.name,
         'marginMm': marginMm,
@@ -749,9 +754,13 @@ class ExportFormattingOptions {
         orElse: () => DocumentTemplate.smartReport,
       ),
       bodyFontSizePt:
-          ((json['bodyFontSizePt'] as num?)?.toDouble() ?? 11.0).clamp(8.5, 18.0),
+          ((json['bodyFontSizePt'] as num?)?.toDouble() ?? 11.0).clamp(6.0, 24.0),
       lineSpacing:
-          ((json['lineSpacing'] as num?)?.toDouble() ?? 1.3).clamp(1.0, 2.2),
+          ((json['lineSpacing'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.5),
+      titleAlignment: HorizontalSlot.values.firstWhere(
+        (e) => e.name == json['titleAlignment'],
+        orElse: () => HorizontalSlot.center,
+      ),
       paperSize: PaperSizeOption.values.firstWhere(
         (e) => e.name == json['paperSize'],
         orElse: () => PaperSizeOption.a4,

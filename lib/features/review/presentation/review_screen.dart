@@ -31,6 +31,7 @@ import '../../ocr/data/ocr_pipeline_service.dart';
 import '../../ocr/domain/ocr_engine.dart';
 import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
+import 'export_preview_screen.dart';
 import 'widgets/page_overlay_viewer.dart';
 import 'widgets/word_correction_sheet.dart';
 
@@ -878,6 +879,42 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             icon: const Icon(Icons.copy_all_outlined),
             tooltip: isAr ? 'نسخ الكل' : 'Copy all',
             onPressed: _copyAllText,
+          ),
+          IconButton(
+            icon: const Icon(Icons.preview_rounded),
+            tooltip:
+                isAr ? 'معاينة الصفحة بكامل الشاشة' : 'Full-screen preview',
+            onPressed: () {
+              final fmt = ref.read(exportFormattingProvider);
+              final layouts = pages
+                  .map(
+                    (p) =>
+                        p.layout ??
+                        const PageLayout(
+                          widthPx: 2480,
+                          heightPx: 3508,
+                          readingDirection: 'rtl',
+                        ),
+                  )
+                  .toList();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ExportPreviewScreen(
+                    documentTitle: l10n.appName,
+                    pages: layouts,
+                    options: ExportOptions(
+                      mode: fmt.smartReflowLayout
+                          ? ExportLayoutMode.flow
+                          : ExportLayoutMode.exactPosition,
+                      format: ExportFormat.pdf,
+                      preserveLineBreaks: ref.read(preserveLineBreaksProvider),
+                      arabicFontFamily: fmt.arabicFontFamily,
+                      formatting: fmt,
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
           if (_hasUnsavedText)
             IconButton(

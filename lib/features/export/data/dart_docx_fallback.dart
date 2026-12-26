@@ -904,9 +904,9 @@ class DartDocxFallback {
         final useTitleBanner = isTitle && tpl.useTitleBanner;
         final styleHeading =
             isHeading && fmt.styleHeadingsColorUnderline && !useTitleBanner;
-        final baseHalfPt = (fmt.bodyFontSizePt.clamp(8.5, 18.0) * 2).round();
+        final baseHalfPt = (fmt.bodyFontSizePt.clamp(6.0, 24.0) * 2).round();
         final lineTwips =
-            (fmt.lineSpacing.clamp(1.0, 2.2) * 240).round();
+            (fmt.lineSpacing.clamp(0.5, 2.5) * 240).round();
 
         final lineTexts = (smartReflow || !options.preserveLineBreaks)
             ? [_joinLinesCleanly(block.lines)]
@@ -920,7 +920,13 @@ class DartDocxFallback {
         }
 
         final String jc;
-        if (smartReflow &&
+        if (isTitle) {
+          jc = switch (fmt.titleAlignment) {
+            HorizontalSlot.center => 'center',
+            HorizontalSlot.left => isRtl ? 'end' : 'start',
+            HorizontalSlot.right => isRtl ? 'start' : 'end',
+          };
+        } else if (smartReflow &&
             block.type == BlockType.paragraph &&
             lineTexts.isNotEmpty &&
             lineTexts.first.length > 45) {

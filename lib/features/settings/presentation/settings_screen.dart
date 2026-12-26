@@ -14,9 +14,12 @@ import '../../../core/security/secure_key_storage.dart';
 import '../../../core/storage/app_preferences.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../documents/presentation/document_providers.dart';
 import '../../export/data/preset_io_service.dart';
 import '../../export/domain/export_options.dart';
 import '../../export/presentation/widgets/template_selector_widget.dart';
+import '../../review/presentation/export_preview_screen.dart';
+import '../data/full_backup_service.dart';
 
 class AppPreferencesNotifier extends StateNotifier<AppPreferencesData> {
   AppPreferencesNotifier(this._storage) : super(const AppPreferencesData()) {
@@ -102,6 +105,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _modelCtrl =
       TextEditingController(text: AppConstants.defaultGeminiModel);
   bool _testingKey = false;
+  bool _backingUp = false;
   String? _keyStatusMsg;
   bool _keyStatusOk = false;
 
@@ -791,13 +795,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   SwitchListTile(
                     title: Text(
                       isAr
-                          ? 'تحسين وإعادة صياغة العناوين (Gemini)'
-                          : 'Enhance & Rewrite Headings (Gemini)',
+                          ? 'تحسين وإعادة صياغة العناوين'
+                          : 'Enhance & Rewrite Headings',
                     ),
                     subtitle: Text(
                       isAr
-                          ? 'يسمح لـ Gemini بتوضيح وتنظيم العناوين مثل التطبيق المباشر؛ أغلقه للنقل الحرفي الكامل.'
-                          : 'Lets Gemini polish and organize headings like the Gemini app; turn off for strict verbatim headings.',
+                          ? 'يسمح بتوضيح وتنظيم العناوين تلقائياً؛ أغلقه للنقل الحرفي الكامل بدون تعديل.'
+                          : 'Allows polishing headings automatically; turn off for strict verbatim headings.',
                     ),
                     value: prefs.allowHeadingRewrite,
                     onChanged: (v) =>
@@ -1084,6 +1088,102 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             (f) => DropdownMenuItem(value: f, child: Text(f)),
                           )
                           .toList(),
+                    ),
+                  ),
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'المسافة بين السطور (${fmt.lineSpacing.toStringAsFixed(1)})'
+                          : 'Line Spacing (${fmt.lineSpacing.toStringAsFixed(1)})',
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: SegmentedButton<double>(
+                        segments: const [
+                          ButtonSegment(value: 0.5, label: Text('0.5')),
+                          ButtonSegment(value: 1.0, label: Text('1')),
+                          ButtonSegment(value: 1.5, label: Text('1.5')),
+                          ButtonSegment(value: 2.0, label: Text('2')),
+                        ],
+                        selected: {
+                          [0.5, 1.0, 1.5, 2.0].reduce(
+                            (a, b) => (fmt.lineSpacing - a).abs() <=
+                                    (fmt.lineSpacing - b).abs()
+                                ? a
+                                : b,
+                          ),
+                        },
+                        onSelectionChanged: (s) =>
+                            updateFmt(fmt.copyWith(lineSpacing: s.first)),
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    title: Text(
+                      isAr
+                          ? 'حجم الخط الأساسي (${fmt.bodyFontSizePt.round()} pt)'
+                          : 'Base Font Size (${fmt.bodyFontSizePt.round()} pt)',
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: SegmentedButton<double>(
+                        segments: const [
+                          ButtonSegment(value: 9.0, label: Text('9')),
+                          ButtonSegment(value: 11.0, label: Text('11')),
+                          ButtonSegment(value: 14.0, label: Text('14')),
+                          ButtonSegment(value: 17.0, label: Text('17')),
+                        ],
+                        selected: {
+                          [9.0, 11.0, 14.0, 17.0].reduce(
+                            (a, b) => (fmt.bodyFontSizePt - a).abs() <=
+                                    (fmt.bodyFontSizePt - b).abs()
+                                ? a
+                                : b,
+                          ),
+                        },
+                        onSelectionChanged: (s) =>
+                            updateFmt(fmt.copyWith(bodyFontSizePt: s.first)),
+                      ),
+                    ),
+                  ),
+                  _buildSlotSelector(
+                    title: isAr
+                        ? 'موضع عنوان الصفحة الرئيسي'
+                        : 'Main Title Alignment',
+                    value: fmt.titleAlignment,
+                    isAr: isAr,
+                    onChanged: (slot) =>
+                        updateFmt(fmt.copyWith(titleAlignment: slot)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ExportPreviewScreen(
+                              documentTitle:
+                                  isAr ? 'معاينة التنسيق' : 'Format Preview',
+                              pages: ExportPreviewScreen.samplePages(),
+                              options: ExportOptions(
+                                mode: fmt.smartReflowLayout
+                                    ? ExportLayoutMode.flow
+                                    : ExportLayoutMode.exactPosition,
+                                format: ExportFormat.pdf,
+                                preserveLineBreaks: prefs.preserveLineBreaks,
+                                arabicFontFamily: fmt.arabicFontFamily,
+                                formatting: fmt,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.preview_rounded),
+                      label: Text(
+                        isAr
+                            ? 'معاينة شكل الصفحة بكامل الشاشة'
+                            : 'Full-screen page preview',
+                      ),
                     ),
                   ),
                   ListTile(
@@ -2096,14 +2196,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  SwitchListTile(
-                    title: Text(l10n.highAccuracyMode),
-                    subtitle: Text(l10n.highAccuracyModeDesc),
-                    value: prefs.highAccuracyMode,
-                    onChanged: (v) =>
-                        notifier.update(prefs.copyWith(highAccuracyMode: v)),
-                  ),
-                  const SizedBox(height: 8),
                   TextField(
                     controller: _modelCtrl,
                     onChanged: (val) => _storage.writeGeminiModel(val),
@@ -2112,26 +2204,64 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       border: const OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _backendUrlCtrl,
-                    onChanged: (val) => _storage.writeBackendUrl(val),
-                    decoration: InputDecoration(
-                      labelText: l10n.backendUrl,
-                      hintText:
-                          'https://us-central1-your-project.cloudfunctions.net',
-                      border: const OutlineInputBorder(),
-                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Full App Backup & Restore (formatting + converted/created documents history)
+            GlassContainer(
+              borderRadius: 20,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.backup_outlined,
+                        color: Color(0xFF0EA5E9),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isAr
+                              ? 'النسخة الاحتياطية الكاملة'
+                              : 'Full App Backup',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isAr
+                        ? 'تشمل جميع التنسيقات المفضلة والصور المرفقة ومكتبة المناهج وسجل كل الملفات المحوّلة والمصنوعة في ملف واحد (.zip).'
+                        : 'Includes formatting presets, attached images, curriculum library, and all converted/created documents in a single .zip file.',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _visionKeyCtrl,
-                    obscureText: true,
-                    onChanged: (val) => _storage.writeVisionApiKey(val),
-                    decoration: InputDecoration(
-                      labelText: l10n.visionApiKey,
-                      border: const OutlineInputBorder(),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _backingUp ? null : _createFullBackup,
+                          icon: const Icon(Icons.save_alt_rounded, size: 18),
+                          label: Text(isAr ? 'حفظ نسخة' : 'Backup'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _backingUp ? null : _restoreFullBackup,
+                          icon: const Icon(Icons.restore_rounded, size: 18),
+                          label: Text(isAr ? 'استعادة' : 'Restore'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2349,6 +2479,123 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         );
       }).toList(),
     );
+  }
+
+  Future<void> _createFullBackup() async {
+    if (_backingUp) return;
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    setState(() => _backingUp = true);
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final prefs = ref.read(appPreferencesProvider);
+      final zipFile = await FullBackupService().createBackupZip(
+        database: db,
+        preferences: prefs,
+      );
+      final bytes = await zipFile.readAsBytes();
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle:
+            isAr ? 'حفظ النسخة الاحتياطية الكاملة' : 'Save full backup',
+        fileName:
+            'nova_degitizer_backup_${DateTime.now().millisecondsSinceEpoch}.zip',
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            savedPath != null
+                ? (isAr
+                    ? 'تم حفظ النسخة الاحتياطية بنجاح: $savedPath'
+                    : 'Backup saved: $savedPath')
+                : (isAr
+                    ? 'تم حفظ نسخة احتياطية داخل ملفات التطبيق.'
+                    : 'Backup saved inside app storage.'),
+          ),
+          action: SnackBarAction(
+            label: isAr ? 'مشاركة' : 'Share',
+            onPressed: () => Share.shareXFiles([XFile(zipFile.path)]),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr ? 'تعذر إنشاء النسخة الاحتياطية: $e' : 'Backup failed: $e',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _backingUp = false);
+    }
+  }
+
+  Future<void> _restoreFullBackup() async {
+    if (_backingUp) return;
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
+        allowMultiple: false,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes ??
+          (file.path != null && File(file.path!).existsSync()
+              ? await File(file.path!).readAsBytes()
+              : null);
+      if (bytes == null || bytes.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isAr ? 'تعذر قراءة ملف النسخة الاحتياطية.' : 'Cannot read backup.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      setState(() => _backingUp = true);
+      final db = ref.read(appDatabaseProvider);
+      final result = await FullBackupService().restoreFromZipBytes(
+        zipBytes: bytes,
+        database: db,
+      );
+      if (result.restoredPreferences != null) {
+        await ref
+            .read(appPreferencesProvider.notifier)
+            .update(result.restoredPreferences!);
+        _syncControllersFromFormatting(result.restoredPreferences!.formatting);
+      }
+      ref.invalidate(documentsListProvider);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تمت الاستعادة بنجاح: ${result.restoredDocuments} مستند (${result.restoredPages} صفحة) وكافة التنسيقات.'
+                : 'Restored ${result.restoredDocuments} doc(s), ${result.restoredPages} page(s), and formatting.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تعذرت استعادة النسخة الاحتياطية: $e'
+                : 'Restore failed: $e',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _backingUp = false);
+    }
   }
 
   Widget _buildSlotSelector({
