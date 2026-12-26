@@ -361,6 +361,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   color: Color(0xFF0EA5E9),
                                 ),
                               ),
+                              const SizedBox(height: 10),
+                              GlassIconButton(
+                                tooltip: isAr
+                                    ? 'مكتبة المناهج'
+                                    : 'Curriculum Library',
+                                onTap: () => context.push('/curriculum'),
+                                child: const Icon(
+                                  Icons.menu_book_outlined,
+                                  size: 19,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ),
                             ],
                           ),
                         ),

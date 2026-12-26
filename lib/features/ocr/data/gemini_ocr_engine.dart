@@ -152,6 +152,173 @@ Formatting rules:
     return pages;
   }
 
+  /// Processes one or more curriculum PDF files together with a user prompt
+  /// (question bank, summary, or custom task) and returns formatted pages.
+  Future<List<PageLayout>> runMultiPdfTask({
+    required List<Uint8List> pdfBytesList,
+    required List<String> fileNames,
+    required String taskPrompt,
+    required List<String> expectedLanguages,
+  }) async {
+    final apiKey = await _effectiveGeminiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      throw const AppFailure(
+        'مفتاح خدمة التحويل غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
+        code: 'no_key',
+      );
+    }
+    if (pdfBytesList.isEmpty) {
+      throw const AppFailure(
+        'يرجى اختيار ملف واحد على الأقل.',
+        code: 'empty_files',
+      );
+    }
+    final totalBytes =
+        pdfBytesList.fold<int>(0, (sum, b) => sum + b.length);
+    if (totalBytes > 18 * 1024 * 1024) {
+      throw const AppFailure(
+        'الحجم الإجمالي للملفات المحددة يتجاوز الحد المسموح (18 ميجابايت). يرجى اختيار ملفات أقل أو تقسيم الكتاب إلى وحدات.',
+        code: 'size_limit',
+      );
+    }
+
+    final modelId =
+        await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+
+    final langHint = expectedLanguages.length == 1
+        ? (expectedLanguages.first == 'ar' ? 'Arabic' : 'English')
+        : 'Arabic (preserving English terms where used in the source)';
+
+    final namesList = fileNames.join(' | ');
+    final prompt = '''
+You are an expert educator and curriculum assistant.
+Use ONLY the attached PDF reference file(s): $namesList.
+Respond in: $langHint.
+
+Task requested by the user:
+$taskPrompt
+
+Formatting rules:
+- Return clean, ready-to-export Rich Markdown:
+  - `# Main Title`
+  - `## Section Heading`
+  - `- bullet` or `1. numbered item`
+  - `**bold**` for labels, answers, and key terms
+  - Markdown tables where helpful (e.g., comparison or answer key)
+  - Use `[[PAGE_BREAK]]` between major parts (e.g., before the answer key).
+- Do NOT invent facts outside the attached PDFs. Return ONLY the document content with no meta commentary.
+''';
+
+    final parts = <Map<String, dynamic>>[
+      {'text': prompt},
+      for (final bytes in pdfBytesList)
+        {
+          'inline_data': {
+            'mime_type': 'application/pdf',
+            'data': base64Encode(bytes),
+          },
+        },
+    ];
+
+    final rawMarkdown = await _callGeminiPartsText(
+      apiKey: apiKey,
+      modelId: modelId,
+      parts: parts,
+      timeout: const Duration(seconds: 180),
+    );
+
+    final pages = RichMarkdownParser.parseMultiPage(
+      rawMarkdown,
+      engineUsed: 'curriculum-ai',
+    );
+    if (pages.isEmpty) {
+      throw const AppFailure(
+        'لم يتم إرجاع أي محتوى من الملفات المحددة.',
+        code: 'empty_pages',
+      );
+    }
+    return pages;
+  }
+
+  Future<String> _callGeminiPartsText({
+    required String apiKey,
+    required String modelId,
+    required List<Map<String, dynamic>> parts,
+    required Duration timeout,
+  }) async {
+    final modelsToTry = <String>[
+      modelId.trim(),
+      ...AppConstants.fallbackGeminiModels.where((m) => m != modelId.trim()),
+    ];
+
+    AppFailure? lastFailure;
+    for (final candidateModel in modelsToTry) {
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$candidateModel:generateContent?key=$apiKey',
+      );
+      final payload = {
+        'contents': [
+          {'parts': parts},
+        ],
+        'generationConfig': {
+          'temperature': 0.2,
+          'maxOutputTokens': 65536,
+        },
+      };
+
+      final response = await _client
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(timeout);
+
+      if (response.statusCode == 404 ||
+          response.statusCode == 429 ||
+          response.statusCode == 503) {
+        lastFailure = AppFailure(
+          'HTTP ${response.statusCode}',
+          code: 'http_${response.statusCode}',
+        );
+        continue;
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AppFailure(
+          'تعذر إتمام الطلب (HTTP ${response.statusCode}).',
+          code: 'http_${response.statusCode}',
+        );
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final candidates = (data['candidates'] as List?) ?? const [];
+      if (candidates.isEmpty) {
+        throw const AppFailure(
+          'لم يرجع الخادم أي نتيجة.',
+          code: 'empty_response',
+        );
+      }
+      final content = (candidates.first as Map<String, dynamic>)['content']
+          as Map<String, dynamic>?;
+      final outParts = (content?['parts'] as List?) ?? const [];
+      final rawText = outParts
+          .map((p) => (p as Map<String, dynamic>)['text']?.toString() ?? '')
+          .join('\n')
+          .trim();
+      if (rawText.isEmpty) {
+        throw const AppFailure(
+          'النص الناتج فارغ.',
+          code: 'empty_text',
+        );
+      }
+      return rawText;
+    }
+
+    throw lastFailure ??
+        const AppFailure('تعذر الاتصال بخدمة التحويل حالياً.', code: 'no_model');
+  }
+
   @override
   Future<OcrEngineResult> runPass1({
     required Uint8List imageBytes,

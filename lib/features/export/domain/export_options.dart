@@ -348,7 +348,7 @@ class ExportFormattingOptions {
         _ => HorizontalSlot.center,
       };
       final overflowTag = isHeaderLogoOverflowActive
-          ? (isAr ? ' (متجاوز لأسفل الهيدر)' : ' (overflows downward)')
+          ? (isAr ? ' (متجاوز لأسفل رأس الصفحة)' : ' (overflows downward)')
           : '';
       headerSlots[logoSlot]!.add(
         (isAr ? 'لوجو ${headerLogoSizeMm.round()}مم' : 'Logo ${headerLogoSizeMm.round()}mm') +
@@ -378,7 +378,7 @@ class ExportFormattingOptions {
           ? (isAr ? 'صورة QR' : 'QR image')
           : 'QR';
       final overflowTag = isFooterQrOverflowActive
-          ? (isAr ? ' (متجاوز لأعلى الفوتر)' : ' (overflows upward)')
+          ? (isAr ? ' (متجاوز لأعلى تذييل الصفحة)' : ' (overflows upward)')
           : '';
       footerSlots[footerQrAlignment]!.add(
         '$qrSource ${footerQrSizeMm.round()}${isAr ? 'مم' : 'mm'}$overflowTag',
@@ -402,13 +402,13 @@ class ExportFormattingOptions {
     if (emptyHdr.isNotEmpty) {
       available.add(
         isAr
-            ? 'خانات الهيدر المتاحة (فارغة): ${emptyHdr.join('، ')}'
+            ? 'خانات رأس الصفحة المتاحة (فارغة): ${emptyHdr.join('، ')}'
             : 'Available (empty) header slots: ${emptyHdr.join(', ')}',
       );
     } else {
       unavailable.add(
         isAr
-            ? 'جميع خانات الهيدر (يمين / منتصف / يسار) مشغولة حالياً'
+            ? 'جميع خانات رأس الصفحة (يمين / منتصف / يسار) مشغولة حالياً'
             : 'All header slots (Right / Center / Left) are currently occupied',
       );
     }
@@ -421,13 +421,13 @@ class ExportFormattingOptions {
     if (emptyFtr.isNotEmpty) {
       available.add(
         isAr
-            ? 'خانات الفوتر المتاحة (فارغة): ${emptyFtr.join('، ')}'
+            ? 'خانات تذييل الصفحة المتاحة (فارغة): ${emptyFtr.join('، ')}'
             : 'Available (empty) footer slots: ${emptyFtr.join(', ')}',
       );
     } else {
       unavailable.add(
         isAr
-            ? 'جميع خانات الفوتر (يمين / منتصف / يسار) مشغولة حالياً'
+            ? 'جميع خانات تذييل الصفحة (يمين / منتصف / يسار) مشغولة حالياً'
             : 'All footer slots (Right / Center / Left) are currently occupied',
       );
     }
@@ -438,16 +438,16 @@ class ExportFormattingOptions {
         available.add(
           allowHeaderLogoOverflow
               ? (isAr
-                  ? 'تجاوز اللوجو لأسفل الهيدر متاح ومفعّل (لأنه في المنتصف — ${headerLogoSizeMm.round()} مم)'
+                  ? 'تجاوز اللوجو لأسفل رأس الصفحة متاح ومفعّل (لأنه في المنتصف — ${headerLogoSizeMm.round()} مم)'
                   : 'Downward logo overflow is available & active (centered — ${headerLogoSizeMm.round()} mm)')
               : (isAr
-                  ? 'تجاوز اللوجو لأسفل الهيدر متاح (في المنتصف) ويمكنك تفعيله عند الحاجة'
+                  ? 'تجاوز اللوجو لأسفل رأس الصفحة متاح (في المنتصف) ويمكنك تفعيله عند الحاجة'
                   : 'Downward logo overflow is available (centered) if you enable it'),
         );
       } else {
         unavailable.add(
           isAr
-              ? 'تجاوز حجم اللوجو لأسفل الهيدر غير متاح عند وضعه في ${slotName(customLogoPlacement == CustomLogoPlacement.topRight ? HorizontalSlot.right : HorizontalSlot.left)} — متاح فقط عند اختيار "أعلى منتصف"'
+              ? 'تجاوز حجم اللوجو لأسفل رأس الصفحة غير متاح عند وضعه في ${slotName(customLogoPlacement == CustomLogoPlacement.topRight ? HorizontalSlot.right : HorizontalSlot.left)} — متاح فقط عند اختيار "أعلى منتصف"'
               : 'Downward logo overflow is unavailable on Left/Right — available only when placed at Top Center',
         );
       }
@@ -465,16 +465,16 @@ class ExportFormattingOptions {
         available.add(
           isFooterQrOverflowActive
               ? (isAr
-                  ? 'تجاوز QR Code لأعلى الفوتر متاح (${slotName(footerQrAlignment)} — ${footerQrSizeMm.round()} مم) ويتقلص تلقائياً في الصفحات المزدحمة'
+                  ? 'تجاوز QR Code لأعلى تذييل الصفحة متاح (${slotName(footerQrAlignment)} — ${footerQrSizeMm.round()} مم) ويتقلص تلقائياً في الصفحات المزدحمة'
                   : 'Upward QR overflow is available (${slotName(footerQrAlignment)} — ${footerQrSizeMm.round()} mm) and auto-fits on dense pages')
               : (isAr
-                  ? 'QR Code مفعّل داخل الفوتر (${slotName(footerQrAlignment)})'
+                  ? 'QR Code مفعّل داخل تذييل الصفحة (${slotName(footerQrAlignment)})'
                   : 'QR Code active inside footer (${slotName(footerQrAlignment)})'),
         );
       } else {
         unavailable.add(
           isAr
-              ? 'تجاوز QR Code لأعلى الفوتر غير متاح في وضع "الصفحة الأصلية" حفاظاً على التنسيق الأصلي'
+              ? 'تجاوز QR Code لأعلى تذييل الصفحة غير متاح في وضع "الصفحة الأصلية" حفاظاً على التنسيق الأصلي'
               : 'Upward QR overflow is unavailable in Original Layout mode to protect layout',
         );
       }
@@ -506,14 +506,14 @@ class ExportFormattingOptions {
       if (headerSlots[s]!.length >= 2) {
         unavailable.add(
           isAr
-              ? 'تنبيه: خانة الهيدر (${slotName(s)}) تحتوي على أكثر من عنصر (${headerSlots[s]!.join(' + ')})'
+              ? 'تنبيه: خانة رأس الصفحة (${slotName(s)}) تحتوي على أكثر من عنصر (${headerSlots[s]!.join(' + ')})'
               : 'Note: Header ${slotName(s)} has multiple stacked items (${headerSlots[s]!.join(' + ')})',
         );
       }
       if (footerSlots[s]!.length >= 2) {
         unavailable.add(
           isAr
-              ? 'تنبيه: خانة الفوتر (${slotName(s)}) تحتوي على أكثر من عنصر (${footerSlots[s]!.join(' + ')})'
+              ? 'تنبيه: خانة تذييل الصفحة (${slotName(s)}) تحتوي على أكثر من عنصر (${footerSlots[s]!.join(' + ')})'
               : 'Note: Footer ${slotName(s)} has multiple stacked items (${footerSlots[s]!.join(' + ')})',
         );
       }

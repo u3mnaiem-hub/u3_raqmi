@@ -45,9 +45,9 @@ class PageOverlayViewer extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.mic_none_rounded, size: 56),
+                      Icon(Icons.article_outlined, size: 56),
                       SizedBox(height: 10),
-                      Text('مستند مُنشأ بالإملاء الصوتي'),
+                      Text('مستند نصي مُنشأ رقمياً'),
                     ],
                   ),
                 )

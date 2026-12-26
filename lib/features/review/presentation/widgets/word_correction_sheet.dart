@@ -72,7 +72,7 @@ class _WordCorrectionSheetState extends State<WordCorrectionSheet> {
               ),
               const Spacer(),
               if (widget.word.visionDisagreed)
-                const Chip(label: Text('Vision ≠ Gemini')),
+                const Chip(label: Text('اختلاف في القراءة')),
             ],
           ),
           if (_cropFuture != null) ...[

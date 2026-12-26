@@ -1,6 +1,8 @@
 import 'package:go_router/go_router.dart';
 
 import '../features/capture/presentation/capture_screen.dart';
+import '../features/curriculum/presentation/curriculum_library_screen.dart';
+import '../features/curriculum/presentation/file_limits_help_screen.dart';
 import '../features/dictation/presentation/voice_dictation_screen.dart';
 import '../features/documents/presentation/home_screen.dart';
 import '../features/review/presentation/review_screen.dart';
@@ -22,6 +24,14 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/dictate',
       builder: (_, __) => const VoiceDictationScreen(),
+    ),
+    GoRoute(
+      path: '/curriculum',
+      builder: (_, __) => const CurriculumLibraryScreen(),
+    ),
+    GoRoute(
+      path: '/curriculum-help',
+      builder: (_, __) => const FileLimitsHelpScreen(),
     ),
     GoRoute(
       path: '/review/:id',

@@ -61,14 +61,14 @@ class OcrPipelineService {
     if (primaryEngine is GeminiOcrEngine &&
         !await (primaryEngine as GeminiOcrEngine).isConfigured()) {
       throw const AppFailure(
-        'مفتاح Gemini API غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
+        'مفتاح خدمة التحويل غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
         code: 'gemini_not_configured',
       );
     }
 
     onProgress?.call(
       const OcrPipelineProgress(
-        stageLabel: 'جاري تجهيز الصورة…',
+        stageLabel: 'تجهيز الصورة…',
         fraction: 0.15,
       ),
     );
@@ -112,7 +112,7 @@ class OcrPipelineService {
       // Pass 1: Transcribe + Rich Formatting via Gemini
       onProgress?.call(
         const OcrPipelineProgress(
-          stageLabel: 'جاري تحويل الصفحة في وضع الأونلاين…',
+          stageLabel: 'تحليل النص والتنسيق…',
           fraction: 0.35,
         ),
       );
@@ -125,7 +125,7 @@ class OcrPipelineService {
           onProgress?.call(
             OcrPipelineProgress(
               stageLabel: isRateLimit
-                  ? 'انتظار حد طلبات Gemini ($seconds ثانية) ثم الاستكمال تلقائياً…'
+                  ? 'انتظار مؤقت ($seconds ثانية) ثم الاستكمال…'
                   : 'إعادة المحاولة بعد $seconds ثوانٍ…',
               fraction: 0.40,
             ),
@@ -143,7 +143,7 @@ class OcrPipelineService {
         try {
           onProgress?.call(
             const OcrPipelineProgress(
-              stageLabel: 'جاري تدقيق النقاط والكلمات…',
+              stageLabel: 'تدقيق الكلمات والتنسيق…',
               fraction: 0.70,
             ),
           );
@@ -169,7 +169,7 @@ class OcrPipelineService {
         try {
           onProgress?.call(
             const OcrPipelineProgress(
-              stageLabel: 'جاري المقارنة الإضافية…',
+              stageLabel: 'مراجعة إضافية للدقة…',
               fraction: 0.85,
             ),
           );
@@ -209,13 +209,13 @@ class OcrPipelineService {
         layout: scored,
       );
       onProgress?.call(
-        const OcrPipelineProgress(stageLabel: 'تم بنجاح', fraction: 1.0),
+        const OcrPipelineProgress(stageLabel: 'تم التحويل بنجاح', fraction: 1.0),
       );
       return scored;
     } catch (e) {
       onProgress?.call(
         OcrPipelineProgress(
-          stageLabel: 'تعذر الاتصال بـ Gemini في هذه الصفحة: $e',
+          stageLabel: 'تعذر معالجة هذه الصفحة: $e',
           fraction: 1.0,
         ),
       );
@@ -232,7 +232,7 @@ class OcrPipelineService {
             lines: [
               OcrLine(
                 text:
-                    '⚠️ تعذر الاتصال بـ Gemini في هذه الصفحة ($e).\nاضغط «إعادة المحاولة» بعد التأكد من الإنترنت ومفتاح Gemini.',
+                    '⚠️ تعذر معالجة هذه الصفحة ($e).\nاضغط «إعادة المحاولة» بعد التأكد من اتصال الإنترنت.',
                 box: const NormalizedBox(left: 0.05, top: 0.05, right: 0.95, bottom: 0.25),
                 direction: 'rtl',
               ),

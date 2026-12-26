@@ -1181,7 +1181,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 border: const OutlineInputBorder(),
                                 isDense: true,
                                 labelText: isAr
-                                    ? 'نص يمين الهيدر (اختياري)'
+                                    ? 'نص يمين رأس الصفحة (اختياري)'
                                     : 'Header Right text (optional)',
                               ),
                             ),
@@ -1194,7 +1194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 border: const OutlineInputBorder(),
                                 isDense: true,
                                 labelText: isAr
-                                    ? 'نص منتصف الهيدر (اختياري)'
+                                    ? 'نص منتصف رأس الصفحة (اختياري)'
                                     : 'Header Center text (optional)',
                               ),
                             ),
@@ -1207,7 +1207,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 border: const OutlineInputBorder(),
                                 isDense: true,
                                 labelText: isAr
-                                    ? 'نص يسار الهيدر (اختياري)'
+                                    ? 'نص يسار رأس الصفحة (اختياري)'
                                     : 'Header Left text (optional)',
                               ),
                             ),
@@ -1481,7 +1481,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   contentPadding: EdgeInsets.zero,
                                   title: Text(
                                     isAr
-                                        ? 'السماح بتجاوز اللوجو لأسفل مساحة الهيدر'
+                                        ? 'السماح بتجاوز اللوجو لأسفل مساحة رأس الصفحة'
                                         : 'Allow logo to extend below header area',
                                     style: const TextStyle(fontSize: 12.5),
                                   ),
@@ -1499,7 +1499,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               else
                                 Text(
                                   isAr
-                                      ? 'ℹ️ تجاوز حجم اللوجو لأسفل الهيدر متاح فقط عند اختيار "أعلى منتصف".'
+                                      ? 'ℹ️ تجاوز حجم اللوجو لأسفل رأس الصفحة متاح فقط عند اختيار "أعلى منتصف".'
                                       : 'ℹ️ Extending logo below header is only available in Top Center.',
                                   style: TextStyle(
                                     fontSize: 11,
@@ -1668,7 +1668,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             border: const OutlineInputBorder(),
                             isDense: true,
                             labelText: isAr
-                                ? 'نص يمين الفوتر (اختياري)'
+                                ? 'نص يمين تذييل الصفحة (اختياري)'
                                 : 'Footer Right text (optional)',
                           ),
                         ),
@@ -1681,7 +1681,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             border: const OutlineInputBorder(),
                             isDense: true,
                             labelText: isAr
-                                ? 'نص منتصف الفوتر (اختياري)'
+                                ? 'نص منتصف تذييل الصفحة (اختياري)'
                                 : 'Footer Center text (optional)',
                           ),
                         ),
@@ -1694,7 +1694,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             border: const OutlineInputBorder(),
                             isDense: true,
                             labelText: isAr
-                                ? 'نص يسار الفوتر (اختياري)'
+                                ? 'نص يسار تذييل الصفحة (اختياري)'
                                 : 'Footer Left text (optional)',
                           ),
                         ),
@@ -1722,7 +1722,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   if (fmt.hasCustomFooterWebsite)
                     _buildSlotSelector(
                       title: isAr
-                          ? 'موضع الموقع الإلكتروني في الفوتر'
+                          ? 'موضع الموقع الإلكتروني في تذييل الصفحة'
                           : 'Footer Website Position',
                       value: fmt.footerWebsiteAlignment,
                       isAr: isAr,
@@ -1829,7 +1829,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   if (fmt.hasFooterQrCode || fmt.includeFooterQrCode) ...[
                     _buildSlotSelector(
                       title: isAr
-                          ? 'موضع الـ QR Code في الفوتر (الافتراضي: يمين)'
+                          ? 'موضع الـ QR Code في تذييل الصفحة (الافتراضي: يمين)'
                           : 'Footer QR Code Position (Default: Right)',
                       value: fmt.footerQrAlignment,
                       isAr: isAr,
@@ -1856,7 +1856,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     SwitchListTile(
                       title: Text(
                         isAr
-                            ? 'السماح بتجاوز الـ QR لأعلى مساحة الفوتر'
+                            ? 'السماح بتجاوز الـ QR لأعلى مساحة تذييل الصفحة'
                             : 'Allow QR Code to extend above footer',
                         style: const TextStyle(fontSize: 13),
                       ),

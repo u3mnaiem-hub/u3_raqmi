@@ -292,12 +292,12 @@ class _VoiceDictationScreenState extends ConsumerState<VoiceDictationScreen> {
             color: Color(0xFF0EA5E9),
           ),
           title: Text(
-            isAr ? 'مطلوب تفعيل مفتاح Gemini' : 'Gemini API Key Required',
+            isAr ? 'مطلوب تفعيل خدمة التحويل' : 'API Key Required',
           ),
           content: Text(
             isAr
-                ? 'لتحويل الإملاء الصوتي بدقة وتنسيق احترافي عبر Gemini، يرجى إضافة مفتاح Gemini API في الإعدادات أولاً.'
-                : 'Please add your Gemini API key in Settings to transcribe and format voice dictation.',
+                ? 'يرجى إضافة مفتاح التفعيل في الإعدادات أولاً لتحويل الإملاء الصوتي.'
+                : 'Please add your API key in Settings first to transcribe voice dictation.',
           ),
           actions: [
             TextButton(
@@ -320,8 +320,8 @@ class _VoiceDictationScreenState extends ConsumerState<VoiceDictationScreen> {
     setState(() {
       _isProcessing = true;
       _progressLabel = isAr
-          ? 'جاري تحويل الإملاء الصوتي وتنسيقه عبر Gemini…'
-          : 'Transcribing and formatting audio with Gemini…';
+          ? 'تحويل الإملاء الصوتي وتنسيقه…'
+          : 'Transcribing and formatting audio…';
     });
 
     try {

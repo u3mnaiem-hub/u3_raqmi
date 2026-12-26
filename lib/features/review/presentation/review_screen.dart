@@ -916,8 +916,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                   Expanded(
                     child: Text(
                       isAr
-                          ? 'فشل الاتصال بـ Gemini في $failedCount صفحة (لم تُستبدل بنص محلي مشوّه)'
-                          : '$failedCount page(s) failed Gemini OCR',
+                          ? 'تعذرت معالجة $failedCount صفحة'
+                          : '$failedCount page(s) failed processing',
                     ),
                   ),
                   TextButton(

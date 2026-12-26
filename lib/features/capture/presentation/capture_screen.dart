@@ -518,12 +518,12 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         builder: (ctx) => AlertDialog(
           icon: const Icon(Icons.key_outlined, size: 32, color: Color(0xFF0EA5E9)),
           title: Text(
-            isAr ? 'مطلوب تفعيل مفتاح Gemini' : 'Gemini API Key Required',
+            isAr ? 'مطلوب تفعيل خدمة التحويل' : 'API Key Required',
           ),
           content: Text(
             isAr
-                ? 'يعمل التطبيق بمحرك Gemini أونلاين فقط لضمان أعلى دقة وتنسيق. يرجى إضافة مفتاح Gemini API في الإعدادات أولاً.'
-                : 'This app runs exclusively on Gemini online OCR for maximum accuracy. Please add your Gemini API key in Settings first.',
+                ? 'يرجى إضافة مفتاح التفعيل في الإعدادات أولاً لبدء معالجة المستند.'
+                : 'Please add your API key in Settings first to process the document.',
           ),
           actions: [
             TextButton(
@@ -546,7 +546,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     setState(() {
       _isProcessing = true;
       _cancelled = false;
-      _progressLabel = 'جاري التحضير…';
+      _progressLabel = 'تحضير المستند…';
       _progressValue = 0.05;
     });
     _startElapsedTimer();
@@ -591,7 +591,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         try {
           if (mounted) {
             setState(() {
-              _progressLabel = 'جاري تحويل الملف في وضع الأونلاين…';
+              _progressLabel = 'معالجة الملف…';
               _progressValue = 0.45;
             });
           }
@@ -763,8 +763,8 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         : quality.issues.first;
     final bannerText = quality == null
         ? (isAr
-            ? 'صوّر المستند أو استورد PDF — التحويل أونلاين بمحرك Gemini'
-            : 'Capture or import PDF — powered by Gemini Online OCR')
+            ? 'صوّر المستند أو استورد PDF للتحويل الرقمي'
+            : 'Capture or import PDF to digitize')
         : switch (issue) {
             QualityIssue.none => l10n.qualityGood,
             QualityIssue.blur => l10n.qualityBlur,
