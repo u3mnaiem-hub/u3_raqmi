@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
+import '../../../core/utils/box_converter.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../../export/data/pdf_export_service.dart';
 import '../../export/domain/export_options.dart';
