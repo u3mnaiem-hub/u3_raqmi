@@ -12,6 +12,8 @@ class CurriculumItem {
     required this.sizeBytes,
     required this.addedAt,
     this.isAppCopy = false,
+    this.geminiFileUri,
+    this.geminiFileExpiresAt,
   });
 
   final String id;
@@ -21,10 +23,49 @@ class CurriculumItem {
   final int sizeBytes;
   final DateTime addedAt;
   final bool isAppCopy;
+  final String? geminiFileUri;
+  final DateTime? geminiFileExpiresAt;
 
   bool get exists => filePath.isNotEmpty && File(filePath).existsSync();
 
   String get formattedSize => formatFileSize(sizeBytes);
+
+  /// True when a cached Gemini Files API URI is still valid with a 5-minute buffer.
+  bool hasValidGeminiFileUri([DateTime? now]) {
+    final uri = geminiFileUri?.trim() ?? '';
+    final exp = geminiFileExpiresAt;
+    if (uri.isEmpty || exp == null) return false;
+    final refNow = now ?? DateTime.now().toUtc();
+    return exp.toUtc().isAfter(refNow.add(const Duration(minutes: 5)));
+  }
+
+  CurriculumItem copyWith({
+    String? id,
+    String? title,
+    String? category,
+    String? filePath,
+    int? sizeBytes,
+    DateTime? addedAt,
+    bool? isAppCopy,
+    String? geminiFileUri,
+    DateTime? geminiFileExpiresAt,
+    bool clearGeminiFileCache = false,
+  }) {
+    return CurriculumItem(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      category: category ?? this.category,
+      filePath: filePath ?? this.filePath,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      addedAt: addedAt ?? this.addedAt,
+      isAppCopy: isAppCopy ?? this.isAppCopy,
+      geminiFileUri:
+          clearGeminiFileCache ? null : (geminiFileUri ?? this.geminiFileUri),
+      geminiFileExpiresAt: clearGeminiFileCache
+          ? null
+          : (geminiFileExpiresAt ?? this.geminiFileExpiresAt),
+    );
+  }
 
   static String formatFileSize(int bytes) {
     if (bytes <= 0) return '0 KB';
@@ -42,9 +83,14 @@ class CurriculumItem {
         'sizeBytes': sizeBytes,
         'addedAt': addedAt.toIso8601String(),
         'isAppCopy': isAppCopy,
+        if (geminiFileUri != null && geminiFileUri!.isNotEmpty)
+          'geminiFileUri': geminiFileUri,
+        if (geminiFileExpiresAt != null)
+          'geminiFileExpiresAt': geminiFileExpiresAt!.toUtc().toIso8601String(),
       };
 
   factory CurriculumItem.fromJson(Map<String, dynamic> json) {
+    final expRaw = json['geminiFileExpiresAt']?.toString();
     return CurriculumItem(
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? 'ملف PDF',
@@ -54,6 +100,9 @@ class CurriculumItem {
       addedAt: DateTime.tryParse(json['addedAt']?.toString() ?? '') ??
           DateTime.now(),
       isAppCopy: json['isAppCopy'] == true,
+      geminiFileUri: json['geminiFileUri']?.toString(),
+      geminiFileExpiresAt:
+          expRaw != null && expRaw.isNotEmpty ? DateTime.tryParse(expRaw) : null,
     );
   }
 }
@@ -61,8 +110,11 @@ class CurriculumItem {
 /// Persists curriculum PDF references locally as JSON so the app stays small
 /// and users can add, categorize, or remove files at any time.
 class CurriculumLibraryStore {
-  static const int maxSingleFileBytes = 15 * 1024 * 1024; // 15 MB
-  static const int maxTotalBatchBytes = 18 * 1024 * 1024; // 18 MB
+  /// Large single PDFs (e.g. 35 MB per grade) are uploaded via Gemini Files API.
+  static const int maxSingleFileBytes = 100 * 1024 * 1024; // 100 MB
+  static const int maxTotalBatchBytes = 200 * 1024 * 1024; // 200 MB
+  /// Threshold below which a small single PDF can be sent inline as base64.
+  static const int inlineThresholdBytes = 10 * 1024 * 1024; // 10 MB
 
   static const List<String> categories = [
     'الصف الرابع',
@@ -105,6 +157,21 @@ class CurriculumLibraryStore {
     current.insert(0, item);
     await saveAll(current);
     return current;
+  }
+
+  Future<void> updateGeminiFileCache(
+    String id, {
+    required String fileUri,
+    required DateTime expiresAt,
+  }) async {
+    final current = List<CurriculumItem>.from(await loadAll());
+    final idx = current.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    current[idx] = current[idx].copyWith(
+      geminiFileUri: fileUri,
+      geminiFileExpiresAt: expiresAt.toUtc(),
+    );
+    await saveAll(current);
   }
 
   Future<List<CurriculumItem>> deleteItem(String id) async {

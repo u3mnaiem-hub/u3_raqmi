@@ -86,15 +86,15 @@ class FileLimitsHelpScreen extends StatelessWidget {
                 points: isAr
                     ? const [
                         'الصيغة المدعومة: ملفات PDF فقط.',
-                        'الحد الأقصى لحجم الملف الواحد: 15 ميجابايت.',
-                        'الحد الأقصى لمجموع الملفات المحددة في الطلب الواحد: 18 ميجابايت.',
-                        'إذا تجاوزت الملفات المحددة 18 ميجابايت، لن يبدأ التنفيذ وسيظهر تنبيه لتقليل العدد أو الحجم.',
+                        'الحد الأقصى لحجم الملف الواحد: 100 ميجابايت (يدعم ملفات 35 ميجا لكل فرقة بسهولة).',
+                        'الحد الأقصى لمجموع الملفات المحددة في الطلب الواحد: 200 ميجابايت.',
+                        'يتم رفع الملفات الأكبر من 10 ميجابايت عبر Gemini Files API وحفظ رابطها المؤقت لمدة 48 ساعة لتفادي إعادة الرفع.',
                       ]
                     : const [
                         'Supported format: PDF files only.',
-                        'Maximum single file size: 15 MB.',
-                        'Maximum combined size per request: 18 MB.',
-                        'If selected files exceed 18 MB, processing is paused until you reduce the selection.',
+                        'Maximum single file size: 100 MB (easily supports 35 MB grade PDFs).',
+                        'Maximum combined size per request: 200 MB.',
+                        'PDFs over 10 MB are uploaded via Gemini Files API and cached for 48 hours to avoid re-uploading.',
                       ],
               ),
               sectionCard(
@@ -119,18 +119,18 @@ class FileLimitsHelpScreen extends StatelessWidget {
                 icon: Icons.content_cut_rounded,
                 iconColor: Colors.orange,
                 title: isAr
-                    ? 'ماذا تفعل إذا كان ملف المنهج أكبر من 15 أو 18 ميجابايت؟'
-                    : 'What If a File Is Too Large?',
+                    ? 'نصائح لسرعة ودقة أفضل مع الملفات الكبيرة'
+                    : 'Tips for Large PDFs',
                 points: isAr
                     ? const [
-                        'قسّم كتاب المنهج إلى وحدات أو فصول منفصلة بحيث يكون كل ملف أقل من 15 ميجابايت.',
-                        'اضغط ملف PDF لتقليل حجم الصور المدمجة داخله قبل إضافته للمكتبة.',
-                        'عند إنشاء بنك أسئلة أو ملخص، اختر الوحدة أو الدرس المطلوب فقط بدلاً من تحديد جميع الكتب دفعة واحدة.',
+                        'الملفات الكبيرة (مثل 35 ميجا للفرقة) تُرفع مرة واحدة فقط كل 48 ساعة، وبعدها تعمل فوراً بدون إعادة رفع.',
+                        'إذا أردت سرعة استجابة أعلى وتوفير الاستهلاك، يمكنك أيضاً تقسيم الكتاب إلى وحدات أو فصول منفصلة.',
+                        'حدّد الفصل أو الوحدة داخل خانة التعليمات لتحصل على أدق نتيجة ممكنة.',
                       ]
                     : const [
-                        'Split large textbooks into separate unit/chapter PDFs under 15 MB each.',
-                        'Compress PDFs to reduce embedded image sizes before adding them.',
-                        'Select only the relevant units when creating a summary or question bank.',
+                        'Large PDFs (like 35 MB grade books) upload once every 48 hours and are reused immediately afterward.',
+                        'For faster responses and fewer tokens, you can optionally split large books into unit PDFs.',
+                        'Specify the unit or chapter in the instructions field for best accuracy.',
                       ],
               ),
               sectionCard(

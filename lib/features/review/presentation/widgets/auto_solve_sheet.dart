@@ -196,8 +196,8 @@ class _AutoSolveSheetState extends State<AutoSolveSheet> {
                 else ...[
                   Text(
                     isAr
-                        ? 'الحجم المحدد: ${CurriculumItem.formatFileSize(_selectedTotalBytes)} / 18 MB'
-                        : 'Selected: ${CurriculumItem.formatFileSize(_selectedTotalBytes)} / 18 MB',
+                        ? 'الحجم المحدد: ${CurriculumItem.formatFileSize(_selectedTotalBytes)} / 200 MB (يدعم الملفات الكبيرة عبر Gemini Files API)'
+                        : 'Selected: ${CurriculumItem.formatFileSize(_selectedTotalBytes)} / 200 MB (Gemini Files API enabled)',
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: _exceedsLimit
                           ? theme.colorScheme.error

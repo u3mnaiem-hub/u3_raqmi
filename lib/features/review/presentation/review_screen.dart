@@ -18,6 +18,7 @@ import '../../../core/utils/box_converter.dart';
 import '../../../core/utils/rich_markdown_parser.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../curriculum/data/curriculum_library_store.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../../documents/presentation/document_providers.dart';
@@ -781,13 +782,25 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         return;
       }
 
-      final refBytes = <Uint8List>[];
-      final refNames = <String>[];
+      final libStore = CurriculumLibraryStore();
+      final refInputs = <GeminiPdfInput>[];
       for (final refItem in request.selectedReferences) {
         final f = File(refItem.filePath);
         if (f.existsSync()) {
-          refBytes.add(await f.readAsBytes());
-          refNames.add(refItem.title);
+          final bytes = await f.readAsBytes();
+          refInputs.add(
+            GeminiPdfInput(
+              displayName: refItem.title,
+              bytes: bytes,
+              cachedFileUri: refItem.geminiFileUri,
+              cachedExpiresAt: refItem.geminiFileExpiresAt,
+              onUploaded: (uploaded) => libStore.updateGeminiFileCache(
+                refItem.id,
+                fileUri: uploaded.fileUri,
+                expiresAt: uploaded.expiresAt,
+              ),
+            ),
+          );
         }
       }
 
@@ -807,8 +820,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         documentText: documentText,
         mode: request.mode,
         expectedLanguages: expectedLanguages,
-        referencePdfBytesList: refBytes,
-        referenceFileNames: refNames,
+        referencePdfInputs: refInputs,
         extraInstructions: request.extraInstructions,
       );
 

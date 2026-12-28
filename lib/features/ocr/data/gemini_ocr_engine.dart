@@ -20,6 +20,45 @@ enum AutoSolveMode {
   answerKey,
 }
 
+/// Metadata returned by Gemini Files API after uploading a large PDF.
+class GeminiUploadedFile {
+  const GeminiUploadedFile({
+    required this.fileUri,
+    required this.fileName,
+    required this.expiresAt,
+  });
+
+  final String fileUri;
+  final String fileName;
+  final DateTime expiresAt;
+}
+
+/// Reference PDF input supporting either inline bytes (small files) or cached
+/// Gemini Files API URIs (large files such as 35 MB curriculum PDFs).
+class GeminiPdfInput {
+  const GeminiPdfInput({
+    required this.displayName,
+    required this.bytes,
+    this.cachedFileUri,
+    this.cachedExpiresAt,
+    this.onUploaded,
+  });
+
+  final String displayName;
+  final Uint8List bytes;
+  final String? cachedFileUri;
+  final DateTime? cachedExpiresAt;
+  final Future<void> Function(GeminiUploadedFile uploaded)? onUploaded;
+
+  bool hasValidCachedUri([DateTime? now]) {
+    final uri = cachedFileUri?.trim() ?? '';
+    final exp = cachedExpiresAt;
+    if (uri.isEmpty || exp == null) return false;
+    final refNow = now ?? DateTime.now().toUtc();
+    return exp.toUtc().isAfter(refNow.add(const Duration(minutes: 5)));
+  }
+}
+
 /// Primary OCR engine calling our Firebase Cloud Functions proxy (preferred)
 /// or optionally using a user-supplied BYO Gemini key from secure storage.
 class GeminiOcrEngine implements OcrEngine {
@@ -163,11 +202,15 @@ Formatting rules:
 
   /// Processes one or more curriculum PDF files together with a user prompt
   /// (question bank, summary, or custom task) and returns formatted pages.
+  /// Large PDFs (e.g. 35 MB per grade) are automatically uploaded via Gemini
+  /// Files API and reused for up to 48 hours via [GeminiPdfInput.cachedFileUri].
   Future<List<PageLayout>> runMultiPdfTask({
-    required List<Uint8List> pdfBytesList,
-    required List<String> fileNames,
+    List<Uint8List> pdfBytesList = const [],
+    List<String> fileNames = const [],
+    List<GeminiPdfInput>? pdfInputs,
     required String taskPrompt,
     required List<String> expectedLanguages,
+    void Function(String statusLabel)? onStatus,
   }) async {
     final apiKey = await _effectiveGeminiKey();
     if (apiKey == null || apiKey.isEmpty) {
@@ -176,17 +219,27 @@ Formatting rules:
         code: 'no_key',
       );
     }
-    if (pdfBytesList.isEmpty) {
+
+    final inputs = pdfInputs ??
+        [
+          for (var i = 0; i < pdfBytesList.length; i++)
+            GeminiPdfInput(
+              displayName: i < fileNames.length ? fileNames[i] : 'ref_$i.pdf',
+              bytes: pdfBytesList[i],
+            ),
+        ];
+
+    if (inputs.isEmpty) {
       throw const AppFailure(
         'يرجى اختيار ملف واحد على الأقل.',
         code: 'empty_files',
       );
     }
     final totalBytes =
-        pdfBytesList.fold<int>(0, (sum, b) => sum + b.length);
-    if (totalBytes > 18 * 1024 * 1024) {
+        inputs.fold<int>(0, (sum, item) => sum + item.bytes.length);
+    if (totalBytes > 200 * 1024 * 1024) {
       throw const AppFailure(
-        'الحجم الإجمالي للملفات المحددة يتجاوز الحد المسموح (18 ميجابايت). يرجى اختيار ملفات أقل أو تقسيم الكتاب إلى وحدات.',
+        'الحجم الإجمالي للملفات المحددة يتجاوز الحد المسموح (200 ميجابايت). يرجى اختيار ملفات أقل.',
         code: 'size_limit',
       );
     }
@@ -198,7 +251,7 @@ Formatting rules:
         ? (expectedLanguages.first == 'ar' ? 'Arabic' : 'English')
         : 'Arabic (preserving English terms where used in the source)';
 
-    final namesList = fileNames.join(' | ');
+    final namesList = inputs.map((e) => e.displayName).join(' | ');
     final prompt = '''
 You are an expert educator and curriculum assistant.
 Use ONLY the attached PDF reference file(s): $namesList.
@@ -218,22 +271,22 @@ Formatting rules:
 - Do NOT invent facts outside the attached PDFs. Return ONLY the document content with no meta commentary.
 ''';
 
+    final pdfParts = await _buildPdfParts(
+      apiKey: apiKey,
+      inputs: inputs,
+      onStatus: onStatus,
+    );
     final parts = <Map<String, dynamic>>[
       {'text': prompt},
-      for (final bytes in pdfBytesList)
-        {
-          'inline_data': {
-            'mime_type': 'application/pdf',
-            'data': base64Encode(bytes),
-          },
-        },
+      ...pdfParts,
     ];
 
+    onStatus?.call('تحليل الملفات وإعداد المحتوى…');
     final rawMarkdown = await _callGeminiPartsText(
       apiKey: apiKey,
       modelId: modelId,
       parts: parts,
-      timeout: const Duration(seconds: 180),
+      timeout: const Duration(seconds: 210),
     );
 
     final pages = RichMarkdownParser.parseMultiPage(
@@ -336,13 +389,17 @@ $documentText
 
   /// Automatically solves questions in [documentText] using Gemini, either
   /// directly or grounded in optional attached curriculum PDF references.
+  /// Large reference PDFs (e.g. 35 MB per grade) are uploaded via Gemini Files API
+  /// and cached for up to 48 hours via [GeminiPdfInput.onUploaded].
   Future<List<PageLayout>> solveDocumentQuestions({
     required String documentText,
     required AutoSolveMode mode,
     required List<String> expectedLanguages,
     List<Uint8List> referencePdfBytesList = const [],
     List<String> referenceFileNames = const [],
+    List<GeminiPdfInput>? referencePdfInputs,
     String extraInstructions = '',
+    void Function(String statusLabel)? onStatus,
   }) async {
     final cleanText = documentText.trim();
     if (cleanText.isEmpty) {
@@ -360,11 +417,22 @@ $documentText
       );
     }
 
+    final inputs = referencePdfInputs ??
+        [
+          for (var i = 0; i < referencePdfBytesList.length; i++)
+            GeminiPdfInput(
+              displayName: i < referenceFileNames.length
+                  ? referenceFileNames[i]
+                  : 'ref_$i.pdf',
+              bytes: referencePdfBytesList[i],
+            ),
+        ];
+
     final totalBytes =
-        referencePdfBytesList.fold<int>(0, (sum, b) => sum + b.length);
-    if (totalBytes > 18 * 1024 * 1024) {
+        inputs.fold<int>(0, (sum, item) => sum + item.bytes.length);
+    if (totalBytes > 200 * 1024 * 1024) {
       throw const AppFailure(
-        'الحجم الإجمالي لملفات المرجع المحددة يتجاوز الحد المسموح (18 ميجابايت). يرجى اختيار ملفات أقل.',
+        'الحجم الإجمالي لملفات المرجع المحددة يتجاوز الحد المسموح (200 ميجابايت). يرجى اختيار ملفات أقل.',
         code: 'size_limit',
       );
     }
@@ -376,26 +444,28 @@ $documentText
       documentText: cleanText,
       mode: mode,
       expectedLanguages: expectedLanguages,
-      referenceFileNames: referenceFileNames,
+      referenceFileNames: inputs.map((e) => e.displayName).toList(),
       extraInstructions: extraInstructions,
     );
 
+    final pdfParts = inputs.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await _buildPdfParts(
+            apiKey: apiKey,
+            inputs: inputs,
+            onStatus: onStatus,
+          );
     final parts = <Map<String, dynamic>>[
       {'text': prompt},
-      for (final bytes in referencePdfBytesList)
-        {
-          'inline_data': {
-            'mime_type': 'application/pdf',
-            'data': base64Encode(bytes),
-          },
-        },
+      ...pdfParts,
     ];
 
+    onStatus?.call('حل الأسئلة وتنسيق الإجابات…');
     final rawMarkdown = await _callGeminiPartsText(
       apiKey: apiKey,
       modelId: modelId,
       parts: parts,
-      timeout: const Duration(seconds: 180),
+      timeout: const Duration(seconds: 210),
     );
 
     final engineTag = mode == AutoSolveMode.inline
@@ -412,6 +482,179 @@ $documentText
       );
     }
     return pages;
+  }
+
+  /// Builds Gemini content parts for PDFs:
+  /// - Reuses cached `file_uri` if still valid (zero re-upload for 48h).
+  /// - Uploads via Gemini Files API for large PDFs (> 10 MB) or large batches (> 15 MB).
+  /// - Sends small PDFs inline as Base64 for instant single-request execution.
+  Future<List<Map<String, dynamic>>> _buildPdfParts({
+    required String apiKey,
+    required List<GeminiPdfInput> inputs,
+    void Function(String statusLabel)? onStatus,
+  }) async {
+    final totalBytes =
+        inputs.fold<int>(0, (sum, item) => sum + item.bytes.length);
+    final forceFilesApi = totalBytes > 15 * 1024 * 1024;
+    final parts = <Map<String, dynamic>>[];
+
+    for (final item in inputs) {
+      if (item.hasValidCachedUri()) {
+        parts.add({
+          'file_data': {
+            'mime_type': 'application/pdf',
+            'file_uri': item.cachedFileUri!.trim(),
+          },
+        });
+        continue;
+      }
+
+      final useFilesApi =
+          forceFilesApi || item.bytes.length > 10 * 1024 * 1024;
+      if (!useFilesApi) {
+        parts.add({
+          'inline_data': {
+            'mime_type': 'application/pdf',
+            'data': base64Encode(item.bytes),
+          },
+        });
+        continue;
+      }
+
+      onStatus?.call('رفع ملف المرجع الكبير (${item.displayName})…');
+      final uploaded = await uploadPdfToGeminiFilesApi(
+        apiKey: apiKey,
+        pdfBytes: item.bytes,
+        displayName: item.displayName,
+        onStatus: onStatus,
+      );
+      if (item.onUploaded != null) {
+        try {
+          await item.onUploaded!(uploaded);
+        } catch (_) {}
+      }
+      parts.add({
+        'file_data': {
+          'mime_type': 'application/pdf',
+          'file_uri': uploaded.fileUri,
+        },
+      });
+    }
+
+    return parts;
+  }
+
+  /// Uploads a PDF binary (up to 2 GB) via Gemini's official resumable Files API
+  /// and waits until Google finishes processing it (`state == ACTIVE`).
+  Future<GeminiUploadedFile> uploadPdfToGeminiFilesApi({
+    required String apiKey,
+    required Uint8List pdfBytes,
+    required String displayName,
+    void Function(String statusLabel)? onStatus,
+  }) async {
+    final startUri = Uri.parse(
+      'https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey',
+    );
+    final startResp = await _client
+        .post(
+          startUri,
+          headers: {
+            'X-Goog-Upload-Protocol': 'resumable',
+            'X-Goog-Upload-Command': 'start',
+            'X-Goog-Upload-Header-Content-Length': '${pdfBytes.length}',
+            'X-Goog-Upload-Header-Content-Type': 'application/pdf',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'file': {'display_name': displayName},
+          }),
+        )
+        .timeout(const Duration(seconds: 60));
+
+    if (startResp.statusCode < 200 || startResp.statusCode >= 300) {
+      throw AppFailure(
+        'تعذر بدء رفع ملف المرجع (${startResp.statusCode}).',
+        code: 'file_upload_start_failed',
+      );
+    }
+
+    final uploadUrl = startResp.headers['x-goog-upload-url'];
+    if (uploadUrl == null || uploadUrl.isEmpty) {
+      throw const AppFailure(
+        'لم يتم استلام رابط الرفع من Gemini Files API.',
+        code: 'missing_upload_url',
+      );
+    }
+
+    final uploadResp = await _client
+        .post(
+          Uri.parse(uploadUrl),
+          headers: {
+            'Content-Length': '${pdfBytes.length}',
+            'X-Goog-Upload-Offset': '0',
+            'X-Goog-Upload-Command': 'upload, finalize',
+          },
+          body: pdfBytes,
+        )
+        .timeout(const Duration(seconds: 300));
+
+    if (uploadResp.statusCode < 200 || uploadResp.statusCode >= 300) {
+      throw AppFailure(
+        'فشل رفع ملف المرجع (${uploadResp.statusCode}). تأكد من سرعة الإنترنت وحاول مرة أخرى.',
+        code: 'file_upload_failed',
+      );
+    }
+
+    final decoded = jsonDecode(uploadResp.body) as Map<String, dynamic>;
+    var fileObj = (decoded['file'] as Map<String, dynamic>?) ?? decoded;
+    final fileName = fileObj['name']?.toString() ?? '';
+    var fileUri = fileObj['uri']?.toString() ?? '';
+    var state = fileObj['state']?.toString().toUpperCase() ?? 'ACTIVE';
+    var expStr = fileObj['expirationTime']?.toString();
+
+    if (fileName.isNotEmpty && state == 'PROCESSING') {
+      onStatus?.call('تجهيز ملف المرجع على خوادم Gemini…');
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        final pollUri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/$fileName?key=$apiKey',
+        );
+        final pollResp =
+            await _client.get(pollUri).timeout(const Duration(seconds: 30));
+        if (pollResp.statusCode >= 200 && pollResp.statusCode < 300) {
+          final polled = jsonDecode(pollResp.body) as Map<String, dynamic>;
+          fileObj = (polled['file'] as Map<String, dynamic>?) ?? polled;
+          state = fileObj['state']?.toString().toUpperCase() ?? 'ACTIVE';
+          fileUri = fileObj['uri']?.toString() ?? fileUri;
+          expStr = fileObj['expirationTime']?.toString() ?? expStr;
+          if (state == 'ACTIVE') break;
+          if (state == 'FAILED') {
+            throw const AppFailure(
+              'فشل Gemini في معالجة ملف المرجع المرفوع.',
+              code: 'file_processing_failed',
+            );
+          }
+        }
+      }
+    }
+
+    if (fileUri.isEmpty) {
+      throw const AppFailure(
+        'لم يتم إرجاع رابط ملف المرجع بعد الرفع.',
+        code: 'missing_file_uri',
+      );
+    }
+
+    final expiresAt = (expStr != null && expStr.isNotEmpty
+            ? DateTime.tryParse(expStr)
+            : null) ??
+        DateTime.now().toUtc().add(const Duration(hours: 48));
+
+    return GeminiUploadedFile(
+      fileUri: fileUri,
+      fileName: fileName,
+      expiresAt: expiresAt.toUtc(),
+    );
   }
 
   Future<String> _callGeminiPartsText({

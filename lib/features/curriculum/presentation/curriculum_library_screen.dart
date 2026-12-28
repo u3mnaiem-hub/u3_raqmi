@@ -132,8 +132,8 @@ class _CurriculumLibraryScreenState
           SnackBar(
             content: Text(
               isAr
-                  ? 'حجم الملف ($sizeStr) أكبر من الحد المسموح (15 ميجابايت). راجع صفحة حدود حجم الملفات.'
-                  : 'File size ($sizeStr) exceeds the 15 MB limit.',
+                  ? 'حجم الملف ($sizeStr) أكبر من الحد المسموح (100 ميجابايت). راجع صفحة حدود حجم الملفات.'
+                  : 'File size ($sizeStr) exceeds the 100 MB limit.',
             ),
             action: SnackBarAction(
               label: isAr ? 'المساعدة' : 'Help',
@@ -302,8 +302,8 @@ class _CurriculumLibraryScreenState
         SnackBar(
           content: Text(
             isAr
-                ? 'مجموع الملفات المحددة يتجاوز 18 ميجابايت. قلل عدد الملفات أو راجع المساعدة.'
-                : 'Selected files exceed the 18 MB limit.',
+                ? 'مجموع الملفات المحددة يتجاوز 200 ميجابايت. قلل عدد الملفات أو راجع المساعدة.'
+                : 'Selected files exceed the 200 MB limit.',
           ),
           action: SnackBarAction(
             label: isAr ? 'المساعدة' : 'Help',
@@ -396,16 +396,33 @@ class _CurriculumLibraryScreenState
     });
 
     try {
-      final bytesList = <Uint8List>[];
+      final pdfInputs = <GeminiPdfInput>[];
       for (final item in selected) {
-        bytesList.add(await File(item.filePath).readAsBytes());
+        final bytes = await File(item.filePath).readAsBytes();
+        pdfInputs.add(
+          GeminiPdfInput(
+            displayName: item.title,
+            bytes: bytes,
+            cachedFileUri: item.geminiFileUri,
+            cachedExpiresAt: item.geminiFileExpiresAt,
+            onUploaded: (uploaded) => _store.updateGeminiFileCache(
+              item.id,
+              fileUri: uploaded.fileUri,
+              expiresAt: uploaded.expiresAt,
+            ),
+          ),
+        );
       }
 
       final layouts = await engine.runMultiPdfTask(
-        pdfBytesList: bytesList,
-        fileNames: selected.map((e) => e.title).toList(),
+        pdfInputs: pdfInputs,
         taskPrompt: taskPrompt,
         expectedLanguages: isAr ? const ['ar', 'en'] : const ['en'],
+        onStatus: (label) {
+          if (mounted) {
+            setState(() => _progressLabel = label);
+          }
+        },
       );
 
       final db = ref.read(appDatabaseProvider);
@@ -531,8 +548,8 @@ class _CurriculumLibraryScreenState
                           Expanded(
                             child: Text(
                               isAr
-                                  ? 'المحدد: ${_selectedIds.length} ملف — ${CurriculumItem.formatFileSize(totalSelected)} من 18 MB'
-                                  : 'Selected: ${_selectedIds.length} — ${CurriculumItem.formatFileSize(totalSelected)} / 18 MB',
+                                  ? 'المحدد: ${_selectedIds.length} ملف — ${CurriculumItem.formatFileSize(totalSelected)} من 200 MB'
+                                  : 'Selected: ${_selectedIds.length} — ${CurriculumItem.formatFileSize(totalSelected)} / 200 MB',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
