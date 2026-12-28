@@ -11,6 +11,15 @@ import '../../documents/domain/models/layout_models.dart';
 import '../domain/ocr_engine.dart';
 import '../domain/ocr_prompts.dart';
 
+/// Output layout mode for automatically solving worksheet/booklet questions.
+enum AutoSolveMode {
+  /// Places the answer directly underneath each question.
+  inline,
+
+  /// Keeps all questions untouched first, then starts a concise answer key page.
+  answerKey,
+}
+
 /// Primary OCR engine calling our Firebase Cloud Functions proxy (preferred)
 /// or optionally using a user-supplied BYO Gemini key from secure storage.
 class GeminiOcrEngine implements OcrEngine {
@@ -234,6 +243,171 @@ Formatting rules:
     if (pages.isEmpty) {
       throw const AppFailure(
         'لم يتم إرجاع أي محتوى من الملفات المحددة.',
+        code: 'empty_pages',
+      );
+    }
+    return pages;
+  }
+
+  /// Builds the prompt for automatically solving worksheet/booklet questions
+  /// in either [AutoSolveMode.inline] (answer directly under each question) or
+  /// [AutoSolveMode.answerKey] (all questions first, then a concise answer key page).
+  static String buildAutoSolvePrompt({
+    required String documentText,
+    required AutoSolveMode mode,
+    required List<String> expectedLanguages,
+    List<String> referenceFileNames = const [],
+    String extraInstructions = '',
+  }) {
+    final isArabicOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'ar';
+    final isEnglishOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'en';
+    final langHint = isArabicOnly
+        ? 'Arabic'
+        : isEnglishOnly
+            ? 'English'
+            : 'Arabic (preserving English terms, symbols, and numbers exactly as in the questions)';
+    final answerLabel = isEnglishOnly ? 'Answer' : 'الإجابة';
+    final keyTitle = isEnglishOnly ? 'Answer Key' : 'نموذج الإجابة';
+    final qHeader = isEnglishOnly ? 'Question #' : 'رقم السؤال';
+    final aHeader = isEnglishOnly ? 'Answer' : 'الإجابة';
+    final disclaimer = isEnglishOnly
+        ? 'Note: Answers are AI-generated suggestions — please review before relying on them.'
+        : 'ملاحظة: الإجابات مقترحة بالذكاء الاصطناعي — يُنصح بمراجعتها قبل الاعتماد عليها.';
+
+    final hasRefs = referenceFileNames.isNotEmpty;
+    final refBlock = hasRefs
+        ? '''
+Reference curriculum PDF file(s) attached: ${referenceFileNames.join(' | ')}.
+- Prioritize terminology, definitions, rules, formulas, and model wording from the attached reference PDF(s) whenever relevant.
+- If a specific question is not covered by the attached PDF(s), solve it accurately using standard subject knowledge and mark it briefly with "(من خارج المرجع)" if helpful.'''
+        : '''
+No reference curriculum PDF is attached.
+- Solve every question accurately using clear, standard academic knowledge appropriate to the question's language and level.''';
+
+    final layoutBlock = mode == AutoSolveMode.inline
+        ? '''
+Output layout mode: INLINE (answer directly underneath each question).
+- Keep EVERY original question intact, numbered, and in its exact original order (including MCQ choices, True/False, fill-in-the-blank, and essay prompts).
+- Immediately underneath each question, add a separate line starting with: `**$answerLabel:** ` followed by the direct, accurate answer.
+- For math/physics/calculation problems, show concise step-by-step work after the final result or lead clearly to the final result.
+- Do NOT omit any question or change the question text.'''
+        : '''
+Output layout mode: ANSWER KEY AT THE END (do NOT reveal answers under the questions).
+- First, output ALL original questions cleanly in their exact original order and numbering WITHOUT writing any answers underneath them.
+- After the very last question, insert the exact marker `[[PAGE_BREAK]]` on its own line.
+- Start the new page with `# $keyTitle`.
+- Provide a concise Markdown table mapping every question number to its direct answer:
+| $qHeader | $aHeader |
+| --- | --- |
+- Keep every answer direct and brief (e.g., letter/choice, True/False, short fill-in word, final numeric result with unit, or crisp 1-line summary for essay items).''';
+
+    final trimmedExtra = extraInstructions.trim();
+    final extraBlock = trimmedExtra.isEmpty
+        ? ''
+        : '\nAdditional user instructions:\n$trimmedExtra\n';
+
+    return '''
+You are an expert teacher and exam-solving assistant.
+Analyze the worksheet / booklet questions below and solve EVERY question accurately.
+Respond in: $langHint.
+
+$refBlock
+
+$layoutBlock
+$extraBlock
+Formatting rules:
+- Return clean, ready-to-export Rich Markdown only (no meta commentary, no intro sentence):
+  - `# Main Title`
+  - `## Section Heading` (preserve section headers from the worksheet)
+  - `- bullet` or `1. numbered item`
+  - `**bold**` for labels like `$answerLabel:` and final choices/results
+  - Proper Markdown tables where requested
+- At the very end of the document, add this single line in italics:
+  *$disclaimer*
+
+Worksheet / booklet text to solve:
+"""
+$documentText
+"""
+''';
+  }
+
+  /// Automatically solves questions in [documentText] using Gemini, either
+  /// directly or grounded in optional attached curriculum PDF references.
+  Future<List<PageLayout>> solveDocumentQuestions({
+    required String documentText,
+    required AutoSolveMode mode,
+    required List<String> expectedLanguages,
+    List<Uint8List> referencePdfBytesList = const [],
+    List<String> referenceFileNames = const [],
+    String extraInstructions = '',
+  }) async {
+    final cleanText = documentText.trim();
+    if (cleanText.isEmpty) {
+      throw const AppFailure(
+        'لا يوجد نص أسئلة في هذا المستند لحله.',
+        code: 'empty_document',
+      );
+    }
+
+    final apiKey = await _effectiveGeminiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      throw const AppFailure(
+        'مفتاح خدمة التحويل غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
+        code: 'no_key',
+      );
+    }
+
+    final totalBytes =
+        referencePdfBytesList.fold<int>(0, (sum, b) => sum + b.length);
+    if (totalBytes > 18 * 1024 * 1024) {
+      throw const AppFailure(
+        'الحجم الإجمالي لملفات المرجع المحددة يتجاوز الحد المسموح (18 ميجابايت). يرجى اختيار ملفات أقل.',
+        code: 'size_limit',
+      );
+    }
+
+    final modelId =
+        await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+
+    final prompt = buildAutoSolvePrompt(
+      documentText: cleanText,
+      mode: mode,
+      expectedLanguages: expectedLanguages,
+      referenceFileNames: referenceFileNames,
+      extraInstructions: extraInstructions,
+    );
+
+    final parts = <Map<String, dynamic>>[
+      {'text': prompt},
+      for (final bytes in referencePdfBytesList)
+        {
+          'inline_data': {
+            'mime_type': 'application/pdf',
+            'data': base64Encode(bytes),
+          },
+        },
+    ];
+
+    final rawMarkdown = await _callGeminiPartsText(
+      apiKey: apiKey,
+      modelId: modelId,
+      parts: parts,
+      timeout: const Duration(seconds: 180),
+    );
+
+    final engineTag = mode == AutoSolveMode.inline
+        ? 'gemini-solve-inline'
+        : 'gemini-solve-key';
+    final pages = RichMarkdownParser.parseMultiPage(
+      rawMarkdown,
+      engineUsed: engineTag,
+    );
+    if (pages.isEmpty) {
+      throw const AppFailure(
+        'لم يتم إرجاع أي إجابات من الخدمة.',
         code: 'empty_pages',
       );
     }

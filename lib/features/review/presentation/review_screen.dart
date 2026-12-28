@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +33,7 @@ import '../../ocr/domain/ocr_engine.dart';
 import '../../preprocessing/data/image_preprocessor.dart';
 import '../../settings/presentation/settings_screen.dart';
 import 'export_preview_screen.dart';
+import 'widgets/auto_solve_sheet.dart';
 import 'widgets/page_overlay_viewer.dart';
 import 'widgets/word_correction_sheet.dart';
 
@@ -52,6 +54,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   bool _loading = true;
   bool _exporting = false;
   bool _retryingFailed = false;
+  bool _solving = false;
   bool _hasUnsavedText = false;
   bool _showStyledPreview = true;
 
@@ -716,6 +719,168 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     return layouts;
   }
 
+  Future<void> _openAutoSolveSheet() async {
+    final pages = _pages;
+    if (pages == null || pages.isEmpty || _solving) return;
+
+    final isAr = Localizations.localeOf(context).languageCode == 'ar';
+    final request = await showModalBottomSheet<AutoSolveRequest>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AutoSolveSheet(isArabic: isAr),
+    );
+    if (request == null || !mounted) return;
+
+    if (!_showStyledPreview && _hasUnsavedText) {
+      await _saveEditedText(showToast: false);
+    }
+
+    final combinedBuffer = StringBuffer();
+    for (var i = 0; i < pages.length; i++) {
+      final pageText = (pages[i].layout?.blocks ?? const [])
+          .map((b) => b.plainText().trim())
+          .where((t) => t.isNotEmpty)
+          .join('\n\n');
+      if (pageText.isEmpty) continue;
+      if (combinedBuffer.isNotEmpty) {
+        combinedBuffer.writeln('\n\n---\n');
+      }
+      combinedBuffer.write(pageText);
+    }
+
+    final documentText = combinedBuffer.toString().trim();
+    if (documentText.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'لا يوجد نص مستخرج في هذا المستند لحله.'
+                : 'No extracted text found in this document to solve.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _solving = true);
+    try {
+      final engine = GeminiOcrEngine(keyStorage: SecureKeyStorage());
+      if (!await engine.isConfigured()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isAr
+                  ? 'يرجى إضافة مفتاح Gemini في الإعدادات أولاً.'
+                  : 'Please add your Gemini API key in Settings first.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final refBytes = <Uint8List>[];
+      final refNames = <String>[];
+      for (final refItem in request.selectedReferences) {
+        final f = File(refItem.filePath);
+        if (f.existsSync()) {
+          refBytes.add(await f.readAsBytes());
+          refNames.add(refItem.title);
+        }
+      }
+
+      final db = ref.read(appDatabaseProvider);
+      final allDocs = await db.listDocumentsWithSummary();
+      DocumentRecord? sourceDoc;
+      for (final d in allDocs) {
+        if (d.id == widget.documentId) {
+          sourceDoc = d;
+          break;
+        }
+      }
+      final expectedLanguages =
+          sourceDoc?.expectedLanguages ?? (isAr ? const ['ar', 'en'] : const ['en']);
+
+      final solvedLayouts = await engine.solveDocumentQuestions(
+        documentText: documentText,
+        mode: request.mode,
+        expectedLanguages: expectedLanguages,
+        referencePdfBytesList: refBytes,
+        referenceFileNames: refNames,
+        extraInstructions: request.extraInstructions,
+      );
+
+      final now = DateTime.now();
+      final solvedDocId = const Uuid().v4();
+      final baseTitle = sourceDoc?.title.trim().isNotEmpty == true
+          ? sourceDoc!.title.trim()
+          : (isAr ? 'مذكرة' : 'Worksheet');
+      final suffix = request.mode == AutoSolveMode.inline
+          ? (isAr ? 'محلولة' : 'Solved')
+          : (isAr ? 'نموذج إجابة' : 'Answer Key');
+
+      await db.saveDocument(
+        DocumentRecord(
+          id: solvedDocId,
+          title: '$baseTitle — $suffix',
+          createdAt: now,
+          updatedAt: now,
+          pageCount: solvedLayouts.length,
+          documentType: sourceDoc?.documentType ?? DocumentTypeHint.mixed,
+          expectedLanguages: expectedLanguages,
+        ),
+      );
+
+      for (var i = 0; i < solvedLayouts.length; i++) {
+        await db.savePage(
+          DocumentPageRecord(
+            id: const Uuid().v4(),
+            documentId: solvedDocId,
+            pageIndex: i,
+            originalImagePath: '',
+            enhancedImagePath: null,
+            layout: solvedLayouts[i],
+            overallConfidence: solvedLayouts[i].overallConfidence == 0
+                ? 0.95
+                : solvedLayouts[i].overallConfidence,
+          ),
+        );
+      }
+
+      ref.invalidate(documentsListProvider);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr
+                ? 'تم إنشاء نسخة «$suffix» بنجاح!'
+                : 'Created "$suffix" copy successfully!',
+          ),
+        ),
+      );
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReviewScreen(documentId: solvedDocId),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAr ? 'تعذر حل الأسئلة: $e' : 'Failed to solve questions: $e',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _solving = false);
+      }
+    }
+  }
+
   Future<void> _runExport({
     required ExportFormat format,
     required ExportLayoutMode mode,
@@ -1012,33 +1177,52 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: Row(
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: _exporting ? null : _openInWordEditor,
-                  icon: const Icon(Icons.description_outlined, size: 18),
-                  label: Text(
-                    isAr ? 'تعديل النص (فتح في Word)' : 'Edit in Word',
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _exporting ? null : _openInWordEditor,
+                    icon: const Icon(Icons.description_outlined, size: 18),
+                    label: Text(
+                      isAr ? 'تعديل النص (فتح في Word)' : 'Edit in Word',
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.outlined(
-                  tooltip: _showStyledPreview
-                      ? (isAr ? 'تعديل سريع داخل التطبيق' : 'Quick in-app edit')
-                      : (isAr ? 'معاينة منسّقة' : 'Styled preview'),
-                  onPressed: () async {
-                    if (!_showStyledPreview && _hasUnsavedText) {
-                      await _saveEditedText(showToast: false);
-                    }
-                    setState(() => _showStyledPreview = !_showStyledPreview);
-                  },
-                  icon: Icon(
-                    _showStyledPreview
-                        ? Icons.edit_note
-                        : Icons.auto_awesome,
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: (_solving || _exporting) ? null : _openAutoSolveSheet,
+                    icon: _solving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.psychology_outlined, size: 18),
+                    label: Text(
+                      _solving
+                          ? (isAr ? 'جاري الحل…' : 'Solving…')
+                          : (isAr ? 'حل الأسئلة' : 'Solve Qs'),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  IconButton.outlined(
+                    tooltip: _showStyledPreview
+                        ? (isAr ? 'تعديل سريع داخل التطبيق' : 'Quick in-app edit')
+                        : (isAr ? 'معاينة منسّقة' : 'Styled preview'),
+                    onPressed: () async {
+                      if (!_showStyledPreview && _hasUnsavedText) {
+                        await _saveEditedText(showToast: false);
+                      }
+                      setState(() => _showStyledPreview = !_showStyledPreview);
+                    },
+                    icon: Icon(
+                      _showStyledPreview
+                          ? Icons.edit_note
+                          : Icons.auto_awesome,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(
