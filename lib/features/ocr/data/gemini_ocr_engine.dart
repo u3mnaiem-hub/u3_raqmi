@@ -657,19 +657,41 @@ Do NOT invent facts outside the attached PDF(s).
     String typeLabel(String type) {
       if (isEnglishOnly) {
         return switch (type) {
-          'mcq' => 'Multiple Choice',
-          'tf' => 'True or False',
-          'complete' => 'Fill in the Blanks',
-          _ => 'Short Essay & Application',
+          'mcq' => 'Section 1: Multiple Choice',
+          'tf' => 'Section 2: True or False',
+          'complete' => 'Section 3: Fill in the Blanks',
+          _ => 'Section 4: Short Essay & Application',
         };
       }
       return switch (type) {
         'mcq' => 'أولاً: اختر الإجابة الصحيحة',
-        'tf' => 'ثانياً: ضع علامة (صح) أو (خطأ)',
-        'complete' => 'ثالثاً: أكمل العبارات التالية',
-        _ => 'رابعاً: أسئلة مقالية وتطبيقية',
+        'tf' => 'ثانياً: ضع علامة (✓) أو (✗) أمام العبارات التالية',
+        'complete' => 'ثالثاً: أكمل العبارات التالية بالكلمة المناسبة',
+        _ => 'رابعاً: الأسئلة المقالية والتطبيقية',
       };
     }
+
+    String shortTypeLabel(String type) {
+      if (isEnglishOnly) {
+        return switch (type) {
+          'mcq' => 'MCQ',
+          'tf' => 'T/F',
+          'complete' => 'Complete',
+          _ => 'Essay',
+        };
+      }
+      return switch (type) {
+        'mcq' => 'اختيار',
+        'tf' => 'صح/خطأ',
+        'complete' => 'أكمل',
+        _ => 'مقالي',
+      };
+    }
+
+    final countsByType = <String, int>{
+      for (final type in typeOrder)
+        type: questions.where((q) => q.type == type).length,
+    };
 
     final buf = StringBuffer();
     final title = isEnglishOnly
@@ -677,13 +699,21 @@ Do NOT invent facts outside the attached PDF(s).
         : '# بنك الأسئلة الشامل لكامل المنهج';
     buf.writeln(title);
     buf.writeln();
+
+    // Clean summary callout card (parsed into a styled callout box by RichMarkdownParser)
     if (isEnglishOnly) {
       buf.writeln(
-        '**Total questions:** ${questions.length} | **Units covered:** $unitsCovered | **Order:** ${shuffleAcrossCurriculum ? 'Shuffled across entire curriculum' : 'By unit'}',
+        '> **Total Questions:** ${questions.length}  •  **Units Covered:** $unitsCovered  •  **Order:** ${shuffleAcrossCurriculum ? 'Shuffled across entire curriculum' : 'Grouped by unit'}',
+      );
+      buf.writeln(
+        '> **Breakdown:** MCQ (${countsByType['mcq']})  •  T/F (${countsByType['tf']})  •  Complete (${countsByType['complete']})  •  Essay (${countsByType['essay']})',
       );
     } else {
       buf.writeln(
-        '**إجمالي الأسئلة:** ${questions.length} سؤالاً | **الوحدات المغطاة:** $unitsCovered | **الترتيب:** ${shuffleAcrossCurriculum ? 'عشوائي شامل لكامل المنهج' : 'مرتب حسب الوحدات'}',
+        '> **إجمالي الأسئلة:** ${questions.length} سؤالاً  •  **الوحدات المغطاة:** $unitsCovered  •  **الترتيب:** ${shuffleAcrossCurriculum ? 'عشوائي شامل لكامل المنهج' : 'مرتب حسب الوحدات'}',
+      );
+      buf.writeln(
+        '> **التوزيع:** اختيار من متعدد (${countsByType['mcq']})  •  صح وخطأ (${countsByType['tf']})  •  أكمل (${countsByType['complete']})  •  مقالي (${countsByType['essay']})',
       );
     }
     buf.writeln();
@@ -691,12 +721,46 @@ Do NOT invent facts outside the attached PDF(s).
     final answerRows = <({int number, CurriculumQuestion item})>[];
     var qNum = 1;
 
+    String cleanCell(String input) => input
+        .replaceAll('|', ' / ')
+        .replaceAll('\n', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    String normalizeOptionLine(String opt, int index) {
+      final cleaned = opt.trim();
+      final prefixRe = RegExp(r'^[\(\[]?([أابجدهـA-Da-d])[\)\]\.\-]\s*');
+      final m = prefixRe.firstMatch(cleaned);
+      if (m != null) {
+        final label = m.group(1)!;
+        final body = cleaned.substring(m.end).trim();
+        return '- **$label)** $body';
+      }
+      const arLabels = ['أ', 'ب', 'ج', 'د', 'هـ'];
+      const enLabels = ['A', 'B', 'C', 'D', 'E'];
+      final labels = isEnglishOnly ? enLabels : arLabels;
+      final label = index < labels.length ? labels[index] : '${index + 1}';
+      return '- **$label)** $cleaned';
+    }
+
     void writeQuestion(CurriculumQuestion q) {
-      buf.writeln('**$qNum.** ${q.question}');
+      var qText = q.question.trim();
+      if (q.type == 'tf' && !qText.contains('(    )') && !qText.contains('(   )')) {
+        qText = '$qText  (        )';
+      } else if (q.type == 'complete') {
+        qText = qText.replaceAll(RegExp(r'_{2,}'), '________________');
+      }
+      buf.writeln('**$qNum.** $qText');
       if (q.type == 'mcq' && q.options.isNotEmpty) {
-        for (final opt in q.options) {
-          buf.writeln('- $opt');
+        for (var i = 0; i < q.options.length; i++) {
+          buf.writeln(normalizeOptionLine(q.options[i], i));
         }
+      } else if (q.type == 'essay') {
+        buf.writeln(
+          isEnglishOnly
+              ? 'Answer: __________________________________________________'
+              : 'الإجابة: __________________________________________________',
+        );
       }
       buf.writeln();
       answerRows.add((number: qNum, item: q));
@@ -734,7 +798,7 @@ Do NOT invent facts outside the attached PDF(s).
         for (final type in typeOrder) {
           final bucket = unitQs.where((q) => q.type == type).toList();
           if (bucket.isEmpty) continue;
-          buf.writeln('### ${typeLabel(type)}');
+          buf.writeln('### ${typeLabel(type)} (${bucket.length})');
           buf.writeln();
           for (final q in bucket) {
             writeQuestion(q);
@@ -748,8 +812,8 @@ Do NOT invent facts outside the attached PDF(s).
       final missedList = missedUnits.join('، ');
       buf.writeln(
         isEnglishOnly
-            ? '*Note: The following unit(s) could not be completed due to temporary service limits — please retry for them: $missedList*'
-            : '*تنبيه: تعذر إكمال الوحدات التالية بسبب ضغط مؤقت على الخدمة — يمكنك إعادة المحاولة لها منفردة: $missedList*',
+            ? '> **Notice:** The following unit(s) could not be completed due to temporary service limits — please retry for them: $missedList'
+            : '> **تنبيه:** تعذر إكمال الوحدات التالية بسبب ضغط مؤقت على الخدمة — يمكنك إعادة المحاولة لها منفردة: $missedList',
       );
     }
 
@@ -762,14 +826,22 @@ Do NOT invent facts outside the attached PDF(s).
     buf.writeln();
     buf.writeln(
       isEnglishOnly
-          ? '| # | Answer | Unit |'
-          : '| رقم السؤال | الإجابة النموذجية | الوحدة |',
+          ? '> Answers are numbered sequentially to match the questions above (${answerRows.length} answers).'
+          : '> الإجابات مرتبة بنفس أرقام الأسئلة أعلاه — إجمالي: ${answerRows.length} إجابة نموذجية.',
     );
-    buf.writeln('| --- | --- | --- |');
+    buf.writeln();
+    buf.writeln(
+      isEnglishOnly
+          ? '| # | Type | Correct Answer | Unit |'
+          : '| رقم | النوع | الإجابة النموذجية | الوحدة |',
+    );
+    buf.writeln('| --- | --- | --- | --- |');
     for (final row in answerRows) {
-      final cleanAns = row.item.answer.replaceAll('|', ' / ').replaceAll('\n', ' ');
-      final cleanUnit = row.item.unit.replaceAll('|', ' / ').replaceAll('\n', ' ');
-      buf.writeln('| ${row.number} | $cleanAns | $cleanUnit |');
+      final cleanAns = cleanCell(row.item.answer);
+      final cleanUnit = cleanCell(row.item.unit);
+      buf.writeln(
+        '| **${row.number}** | ${shortTypeLabel(row.item.type)} | $cleanAns | $cleanUnit |',
+      );
     }
 
     return buf.toString().trim();

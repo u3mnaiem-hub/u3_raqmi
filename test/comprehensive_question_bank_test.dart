@@ -109,15 +109,19 @@ void main() {
         random: math.Random(42),
       );
 
-      expect(md, contains('**إجمالي الأسئلة:** 4 سؤالاً'));
+      expect(md, contains('> **إجمالي الأسئلة:** 4 سؤالاً'));
       expect(md, contains('**الوحدات المغطاة:** 3'));
+      expect(md, contains('**التوزيع:** اختيار من متعدد (3)'));
       expect(md, contains('عشوائي شامل لكامل المنهج'));
       expect(md, contains('## أولاً: اختر الإجابة الصحيحة (3)'));
-      expect(md, contains('## ثانياً: ضع علامة (صح) أو (خطأ) (1)'));
+      expect(md, contains('## ثانياً: ضع علامة (✓) أو (✗) أمام العبارات التالية (1)'));
+      expect(md, contains('- **أ)** 1'));
+      expect(md, contains('(        )'));
+      expect(md, contains('> **تنبيه:**'));
       expect(md, contains('الوحدة 4'));
       expect(md, contains('[[PAGE_BREAK]]'));
       expect(md, contains('# نموذج الإجابة النموذجي الموحّد'));
-      expect(md, contains('| رقم السؤال | الإجابة النموذجية | الوحدة |'));
+      expect(md, contains('| رقم | النوع | الإجابة النموذجية | الوحدة |'));
     });
 
     test('formatQuestionBankMarkdown groups by unit when shuffle is disabled', () {
