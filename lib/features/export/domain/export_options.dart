@@ -1,6 +1,6 @@
 enum ExportLayoutMode { flow, exactPosition }
 
-enum ExportFormat { docx, pdf, searchablePdf, image, txt, markdown }
+enum ExportFormat { docx, xlsx, pdf, searchablePdf, image, txt, markdown }
 
 enum ParagraphListStyle { none, numbered, bullets }
 

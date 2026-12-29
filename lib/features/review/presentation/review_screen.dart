@@ -22,6 +22,7 @@ import '../../curriculum/data/curriculum_library_store.dart';
 import '../../documents/domain/models/document_models.dart';
 import '../../documents/domain/models/layout_models.dart';
 import '../../documents/presentation/document_providers.dart';
+import '../../export/data/excel_export_service.dart';
 import '../../export/data/export_service.dart';
 import '../../export/data/pdf_export_service.dart';
 import '../../export/data/text_export_service.dart';
@@ -434,6 +435,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                         selected: selectedFormat == ExportFormat.docx,
                         onSelected: (_) => setSheetState(
                             () => selectedFormat = ExportFormat.docx),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Excel (.xlsx)'),
+                        selected: selectedFormat == ExportFormat.xlsx,
+                        onSelected: (_) => setSheetState(
+                            () => selectedFormat = ExportFormat.xlsx),
                       ),
                       ChoiceChip(
                         label: const Text('PDF'),
@@ -926,6 +933,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             pages: layouts,
             options: options,
           ),
+        ExportFormat.xlsx => await ExcelExportService().exportXlsx(
+            documentTitle: 'u3_ocr_doc',
+            pages: layouts,
+            options: options,
+          ),
         ExportFormat.pdf => await PdfExportService().exportPdf(
             documentTitle: 'u3_ocr_doc',
             pages: layouts,
@@ -958,6 +970,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       if (saveLocally) {
         final ext = switch (format) {
           ExportFormat.docx => 'docx',
+          ExportFormat.xlsx => 'xlsx',
           ExportFormat.pdf => 'pdf',
           ExportFormat.searchablePdf => 'pdf',
           ExportFormat.image => 'png',
