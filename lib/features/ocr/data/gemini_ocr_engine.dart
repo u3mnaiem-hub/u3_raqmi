@@ -59,6 +59,17 @@ class GeminiPdfInput {
   }
 }
 
+/// Represents a single unit/chapter and its lessons discovered during full-syllabus scanning.
+class CurriculumUnit {
+  const CurriculumUnit({
+    required this.title,
+    this.lessons = const [],
+  });
+
+  final String title;
+  final List<String> lessons;
+}
+
 /// Primary OCR engine calling our Firebase Cloud Functions proxy (preferred)
 /// or optionally using a user-supplied BYO Gemini key from secure storage.
 class GeminiOcrEngine implements OcrEngine {
@@ -292,6 +303,317 @@ Formatting rules:
     final pages = RichMarkdownParser.parseMultiPage(
       rawMarkdown,
       engineUsed: 'curriculum-ai',
+    );
+    if (pages.isEmpty) {
+      throw const AppFailure(
+        'لم يتم إرجاع أي محتوى من الملفات المحددة.',
+        code: 'empty_pages',
+      );
+    }
+    return pages;
+  }
+
+  /// Parses the JSON array of units & lessons returned by syllabus scanning.
+  /// Tolerates Markdown code fences and skips empty/malformed entries safely.
+  static List<CurriculumUnit> parseCurriculumUnits(String rawText) {
+    var cleaned = rawText.trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned
+          .replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'\s*```$'), '')
+          .trim();
+    }
+    final startIdx = cleaned.indexOf('[');
+    final endIdx = cleaned.lastIndexOf(']');
+    if (startIdx == -1 || endIdx <= startIdx) return const [];
+
+    try {
+      final decoded = jsonDecode(cleaned.substring(startIdx, endIdx + 1));
+      if (decoded is! List) return const [];
+      final units = <CurriculumUnit>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final title = (item['unit'] ?? item['title'] ?? '').toString().trim();
+        if (title.isEmpty) continue;
+        final rawLessons = item['lessons'];
+        final lessons = rawLessons is List
+            ? rawLessons
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : const <String>[];
+        units.add(CurriculumUnit(title: title, lessons: lessons));
+      }
+      return units;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Step 1 prompt: scans the entire attached PDF(s) from first page to last page
+  /// and extracts every unit/chapter and all lessons as strict JSON.
+  static String buildSyllabusExtractionPrompt({
+    required List<String> fileNames,
+    String extraInstructions = '',
+  }) {
+    final trimmedExtra = extraInstructions.trim();
+    final filterBlock = trimmedExtra.isEmpty
+        ? ''
+        : '\nUser scope/filter instructions (respect if a specific unit or range is requested):\n$trimmedExtra\n';
+
+    return '''
+You are a curriculum analyzer.
+Inspect the ENTIRE attached PDF file(s) from the very first page to the very last page: ${fileNames.join(' | ')}.
+List ALL units, chapters, or major themes in order, and inside each unit list ALL of its lessons/topics.
+Do NOT skip later units or summarize only the table of contents if additional chapters exist later in the PDF.
+$filterBlock
+Return STRICT JSON ONLY (no prose, no markdown fences), matching this exact schema:
+[
+  {
+    "unit": "اسم الوحدة أو الفصل كما ورد في الكتاب",
+    "lessons": ["الدرس الأول", "الدرس الثاني"]
+  }
+]
+''';
+  }
+
+  /// Step 2 prompt: generates a genuinely exhaustive question bank for ONE unit
+  /// covering every lesson, rule, definition, table, example, and key fact.
+  static String buildUnitQuestionBankPrompt({
+    required CurriculumUnit unit,
+    required int unitIndex,
+    required int totalUnits,
+    required List<String> expectedLanguages,
+    String extraInstructions = '',
+  }) {
+    final isEnglishOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'en';
+    final langHint = isEnglishOnly
+        ? 'English'
+        : 'Arabic (preserving English terms, symbols, and formulas exactly as in the source PDF)';
+    final lessonsBlock = unit.lessons.isEmpty
+        ? (isEnglishOnly
+            ? '- Cover EVERY lesson, section, definition, table, and key concept in this unit.'
+            : '- غطِّ كل درس وموضوع وتعريف وجدول ونقطة أساسية داخل هذه الوحدة بالكامل.')
+        : unit.lessons.map((l) => '- $l').join('\n');
+    final trimmedExtra = extraInstructions.trim();
+    final extraBlock = trimmedExtra.isEmpty
+        ? ''
+        : '\nAdditional user instructions:\n$trimmedExtra\n';
+
+    final headingTitle = isEnglishOnly
+        ? 'Unit $unitIndex/$totalUnits: ${unit.title}'
+        : 'الوحدة $unitIndex من $totalUnits: ${unit.title}';
+    final keyTitle = isEnglishOnly
+        ? 'Answer Key — ${unit.title}'
+        : 'نموذج إجابة — ${unit.title}';
+    final qHeader = isEnglishOnly ? 'Question' : 'رقم السؤال';
+    final aHeader = isEnglishOnly ? 'Correct Answer' : 'الإجابة النموذجية';
+
+    return '''
+You are an expert curriculum examiner creating an EXHAUSTIVE, FULL-COVERAGE question bank strictly from the attached PDF(s).
+Focus EXCLUSIVELY on this unit (do NOT skip to other units and do NOT summarize briefly):
+**$headingTitle**
+
+Lessons / topics that MUST ALL be covered inside this unit:
+$lessonsBlock
+
+Respond in: $langHint.
+
+MANDATORY QUESTION VOLUME PER LESSON (do NOT stop early, do NOT give only samples):
+- Multiple Choice (4 choices: أ/ب/ج/د or A/B/C/D): **at least 6–8 questions per lesson**
+- True or False (with brief correction for false statements in the answer key): **at least 5–6 questions per lesson**
+- Fill in the Blanks / Complete (أكمل): **at least 5–6 questions per lesson**
+- Short Essay / Explain / Why / Compare / Application / Problem-solving: **at least 3–5 questions per lesson**
+
+If a lesson is rich with definitions, laws, dates, tables, or examples, write MORE questions so NO important fact is left untested.
+$extraBlock
+Formatting rules (Rich Markdown):
+- Start with: `# $headingTitle`
+- Group questions clearly by lesson (`## <Lesson Title>`), then by question type (`### اختيار من متعدد`, `### صح أم خطأ`, `### أكمل`, `### أسئلة مقالية وتطبيقية` — or English equivalents).
+- Number EVERY question continuously within the unit (1, 2, 3, ...) so the Answer Key maps cleanly to every question number!
+- Do NOT write answers underneath the questions.
+- After the very last question of this unit, insert `[[PAGE_BREAK]]` on its own line.
+- Start the answer key page with: `# $keyTitle`
+- Include a complete Markdown table covering EVERY single question number:
+| $qHeader | $aHeader |
+| --- | --- |
+- Do NOT invent facts outside the attached PDFs. No meta commentary.
+''';
+  }
+
+  /// Exhaustive single-shot fallback prompt used only if syllabus JSON parsing returns empty.
+  static String buildComprehensiveQuestionBankFallbackPrompt({
+    required List<String> fileNames,
+    required List<String> expectedLanguages,
+    String extraInstructions = '',
+  }) {
+    final isEnglishOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'en';
+    final langHint = isEnglishOnly
+        ? 'English'
+        : 'Arabic (preserving English terms, symbols, and formulas exactly as in the source PDF)';
+    final trimmedExtra = extraInstructions.trim();
+    final extraBlock = trimmedExtra.isEmpty
+        ? ''
+        : '\nAdditional user instructions:\n$trimmedExtra\n';
+
+    return '''
+You are an expert curriculum examiner creating an EXHAUSTIVE, FULL-TERM question bank covering 100% of the attached PDF(s) from the FIRST page to the LAST page: ${fileNames.join(' | ')}.
+Respond in: $langHint.
+
+CRITICAL COMPLETENESS RULES:
+- Do NOT give a short sample! Cover EVERY unit, EVERY chapter, and EVERY lesson in the attached PDF(s) — including middle and final units.
+- For EACH lesson, generate:
+  - At least 5–6 Multiple Choice questions (4 options each)
+  - At least 4–5 True / False questions
+  - At least 4–5 Fill-in-the-Blank questions
+  - At least 3–4 Short Essay / Explain / Compare / Application questions
+- Group clearly by Unit (`# ...`) and Lesson (`## ...`).
+- Number questions continuously.
+- After ALL questions end, add `[[PAGE_BREAK]]` and a complete Markdown Answer Key table covering EVERY question number.
+$extraBlock
+- Do NOT invent facts outside the attached PDFs. No meta commentary.
+''';
+  }
+
+  /// Generates a comprehensive, full-curriculum question bank using a 2-stage pipeline:
+  /// 1. Scans the entire PDF(s) once to extract ALL units & lessons (zero re-upload thanks to Files API URI cache).
+  /// 2. Generates an exhaustive question bank + answer key PER UNIT and merges them cleanly.
+  Future<List<PageLayout>> runComprehensiveQuestionBank({
+    required List<GeminiPdfInput> pdfInputs,
+    required List<String> expectedLanguages,
+    String extraInstructions = '',
+    void Function(String statusLabel)? onStatus,
+  }) async {
+    final apiKey = await _effectiveGeminiKey();
+    if (apiKey == null || apiKey.isEmpty) {
+      throw const AppFailure(
+        'مفتاح خدمة التحويل غير مفعّل — يرجى إضافته من الإعدادات أولاً.',
+        code: 'no_key',
+      );
+    }
+    if (pdfInputs.isEmpty) {
+      throw const AppFailure(
+        'يرجى اختيار ملف واحد على الأقل.',
+        code: 'empty_files',
+      );
+    }
+    final totalBytes =
+        pdfInputs.fold<int>(0, (sum, item) => sum + item.bytes.length);
+    if (totalBytes > 200 * 1024 * 1024) {
+      throw const AppFailure(
+        'الحجم الإجمالي للملفات المحددة يتجاوز الحد المسموح (200 ميجابايت). يرجى اختيار ملفات أقل.',
+        code: 'size_limit',
+      );
+    }
+
+    final modelId =
+        await keyStorage.readGeminiModel() ?? AppConstants.defaultGeminiModel;
+    final fileNames = pdfInputs.map((e) => e.displayName).toList();
+
+    // Upload once (or reuse cached 48h file_uri) for ALL subsequent unit calls!
+    final pdfParts = await _buildPdfParts(
+      apiKey: apiKey,
+      inputs: pdfInputs,
+      onStatus: onStatus,
+    );
+
+    // Stage 1: Scan full syllabus (units + lessons)
+    onStatus?.call('فحص فهرس المنهج بالكامل (الوحدات والدروس)…');
+    List<CurriculumUnit> units = const [];
+    try {
+      final syllabusPrompt = buildSyllabusExtractionPrompt(
+        fileNames: fileNames,
+        extraInstructions: extraInstructions,
+      );
+      final rawSyllabus = await _callGeminiPartsText(
+        apiKey: apiKey,
+        modelId: modelId,
+        parts: [
+          {'text': syllabusPrompt},
+          ...pdfParts,
+        ],
+        timeout: const Duration(seconds: 120),
+      );
+      units = parseCurriculumUnits(rawSyllabus);
+    } catch (_) {
+      units = const [];
+    }
+
+    // Fallback if no structured units could be extracted
+    if (units.isEmpty) {
+      onStatus?.call('توليد بنك أسئلة شامل لكل المنهج…');
+      final fallbackPrompt = buildComprehensiveQuestionBankFallbackPrompt(
+        fileNames: fileNames,
+        expectedLanguages: expectedLanguages,
+        extraInstructions: extraInstructions,
+      );
+      final rawMarkdown = await _callGeminiPartsText(
+        apiKey: apiKey,
+        modelId: modelId,
+        parts: [
+          {'text': fallbackPrompt},
+          ...pdfParts,
+        ],
+        timeout: const Duration(seconds: 240),
+      );
+      final pages = RichMarkdownParser.parseMultiPage(
+        rawMarkdown,
+        engineUsed: 'curriculum-qbank',
+      );
+      if (pages.isEmpty) {
+        throw const AppFailure(
+          'لم يتم إرجاع أي محتوى من الملفات المحددة.',
+          code: 'empty_pages',
+        );
+      }
+      return pages;
+    }
+
+    // Stage 2: Exhaustive generation per unit (reusing the same uploaded file_uri!)
+    final unitMarkdownSections = <String>[];
+    Object? lastError;
+    for (var i = 0; i < units.length; i++) {
+      final unit = units[i];
+      onStatus?.call('توليد أسئلة الوحدة ${i + 1} من ${units.length}: ${unit.title}…');
+      try {
+        final unitPrompt = buildUnitQuestionBankPrompt(
+          unit: unit,
+          unitIndex: i + 1,
+          totalUnits: units.length,
+          expectedLanguages: expectedLanguages,
+          extraInstructions: extraInstructions,
+        );
+        final unitMd = await _callGeminiPartsText(
+          apiKey: apiKey,
+          modelId: modelId,
+          parts: [
+            {'text': unitPrompt},
+            ...pdfParts,
+          ],
+          timeout: const Duration(seconds: 210),
+        );
+        if (unitMd.trim().isNotEmpty) {
+          unitMarkdownSections.add(unitMd.trim());
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (unitMarkdownSections.isEmpty) {
+      throw lastError ??
+          const AppFailure(
+            'تعذر توليد بنك الأسئلة لأي وحدة في المنهج.',
+            code: 'qbank_failed',
+          );
+    }
+
+    final combinedMarkdown = unitMarkdownSections.join('\n\n[[PAGE_BREAK]]\n\n');
+    final pages = RichMarkdownParser.parseMultiPage(
+      combinedMarkdown,
+      engineUsed: 'curriculum-qbank',
     );
     if (pages.isEmpty) {
       throw const AppFailure(

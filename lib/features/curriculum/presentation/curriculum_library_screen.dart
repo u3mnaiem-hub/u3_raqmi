@@ -390,9 +390,13 @@ class _CurriculumLibraryScreenState
 
     setState(() {
       _isProcessing = true;
-      _progressLabel = isAr
-          ? 'تحليل الملفات وإعداد المذكرة…'
-          : 'Analyzing files and preparing document…';
+      _progressLabel = _taskMode == _CurriculumTaskMode.questionBank
+          ? (isAr
+              ? 'فحص فهرس المنهج بالكامل (الوحدات والدروس)…'
+              : 'Scanning full syllabus (units & lessons)…')
+          : (isAr
+              ? 'تحليل الملفات وإعداد المذكرة…'
+              : 'Analyzing files and preparing document…');
     });
 
     try {
@@ -414,16 +418,27 @@ class _CurriculumLibraryScreenState
         );
       }
 
-      final layouts = await engine.runMultiPdfTask(
-        pdfInputs: pdfInputs,
-        taskPrompt: taskPrompt,
-        expectedLanguages: isAr ? const ['ar', 'en'] : const ['en'],
-        onStatus: (label) {
-          if (mounted) {
-            setState(() => _progressLabel = label);
-          }
-        },
-      );
+      final layouts = _taskMode == _CurriculumTaskMode.questionBank
+          ? await engine.runComprehensiveQuestionBank(
+              pdfInputs: pdfInputs,
+              expectedLanguages: isAr ? const ['ar', 'en'] : const ['en'],
+              extraInstructions: extra,
+              onStatus: (label) {
+                if (mounted) {
+                  setState(() => _progressLabel = label);
+                }
+              },
+            )
+          : await engine.runMultiPdfTask(
+              pdfInputs: pdfInputs,
+              taskPrompt: taskPrompt,
+              expectedLanguages: isAr ? const ['ar', 'en'] : const ['en'],
+              onStatus: (label) {
+                if (mounted) {
+                  setState(() => _progressLabel = label);
+                }
+              },
+            );
 
       final db = ref.read(appDatabaseProvider);
       final docId = const Uuid().v4();
