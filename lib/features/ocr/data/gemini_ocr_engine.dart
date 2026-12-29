@@ -544,14 +544,39 @@ $documentText
     return parts;
   }
 
+  /// Extracts a concise human-readable message from a Gemini API error body.
+  String _extractGoogleErrorMessage(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) {
+        final err = decoded['error'];
+        if (err is Map<String, dynamic>) {
+          final msg = err['message']?.toString().trim() ?? '';
+          if (msg.isNotEmpty) {
+            return msg.length > 180 ? '${msg.substring(0, 180)}…' : msg;
+          }
+        }
+      }
+    } catch (_) {}
+    final singleLine = trimmed.replaceAll(RegExp(r'\s+'), ' ');
+    return singleLine.length > 180
+        ? '${singleLine.substring(0, 180)}…'
+        : singleLine;
+  }
+
   /// Uploads a PDF binary (up to 2 GB) via Gemini's official resumable Files API
-  /// and waits until Google finishes processing it (`state == ACTIVE`).
+  /// using 8 MB chunks with automatic retry, then waits until Google finishes
+  /// processing it (`state == ACTIVE`).
   Future<GeminiUploadedFile> uploadPdfToGeminiFilesApi({
     required String apiKey,
     required Uint8List pdfBytes,
     required String displayName,
     void Function(String statusLabel)? onStatus,
   }) async {
+    final safeDisplayName =
+        displayName.trim().isEmpty ? 'reference.pdf' : displayName.trim();
     final startUri = Uri.parse(
       'https://generativelanguage.googleapis.com/upload/v1beta/files?key=$apiKey',
     );
@@ -566,14 +591,17 @@ $documentText
             'Content-Type': 'application/json',
           },
           body: jsonEncode({
-            'file': {'display_name': displayName},
+            'file': {'display_name': safeDisplayName},
           }),
         )
         .timeout(const Duration(seconds: 60));
 
     if (startResp.statusCode < 200 || startResp.statusCode >= 300) {
+      final detail = _extractGoogleErrorMessage(startResp.body);
       throw AppFailure(
-        'تعذر بدء رفع ملف المرجع (${startResp.statusCode}).',
+        detail.isEmpty
+            ? 'تعذر بدء رفع ملف المرجع (HTTP ${startResp.statusCode}).'
+            : 'تعذر بدء رفع ملف المرجع (HTTP ${startResp.statusCode}): $detail',
         code: 'file_upload_start_failed',
       );
     }
@@ -586,26 +614,88 @@ $documentText
       );
     }
 
-    final uploadResp = await _client
-        .post(
-          Uri.parse(uploadUrl),
-          headers: {
-            'Content-Length': '${pdfBytes.length}',
-            'X-Goog-Upload-Offset': '0',
-            'X-Goog-Upload-Command': 'upload, finalize',
-          },
-          body: pdfBytes,
-        )
-        .timeout(const Duration(seconds: 300));
+    // Upload in 8 MB chunks (exact multiple of 256 KB required by Google resumable API)
+    const chunkSize = 8 * 1024 * 1024;
+    final uploadUri = Uri.parse(uploadUrl);
+    var offset = 0;
+    String? finalBody;
 
-    if (uploadResp.statusCode < 200 || uploadResp.statusCode >= 300) {
-      throw AppFailure(
-        'فشل رفع ملف المرجع (${uploadResp.statusCode}). تأكد من سرعة الإنترنت وحاول مرة أخرى.',
-        code: 'file_upload_failed',
+    while (offset < pdfBytes.length) {
+      final end = (offset + chunkSize < pdfBytes.length)
+          ? offset + chunkSize
+          : pdfBytes.length;
+      final isLast = end >= pdfBytes.length;
+      final chunk = pdfBytes.sublist(offset, end);
+      final pct = ((end / pdfBytes.length) * 100).round();
+      onStatus?.call('رفع ملف المرجع ($pct%)…');
+
+      http.Response? chunkResp;
+      Object? lastErr;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          chunkResp = await _client
+              .post(
+                uploadUri,
+                headers: {
+                  'Content-Length': '${chunk.length}',
+                  'X-Goog-Upload-Offset': '$offset',
+                  'X-Goog-Upload-Command':
+                      isLast ? 'upload, finalize' : 'upload',
+                },
+                body: chunk,
+              )
+              .timeout(const Duration(seconds: 120));
+          // 308 is Google's normal response for intermediate resumable chunks.
+          if (chunkResp.statusCode == 308 ||
+              (chunkResp.statusCode >= 200 && chunkResp.statusCode < 300)) {
+            break;
+          }
+          if (chunkResp.statusCode == 429 ||
+              chunkResp.statusCode >= 500) {
+            await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+            continue;
+          }
+          break;
+        } catch (e) {
+          lastErr = e;
+          await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+        }
+      }
+
+      if (chunkResp == null) {
+        throw AppFailure(
+          'انقطع الاتصال أثناء رفع ملف المرجع ($pct%). تأكد من الإنترنت وحاول مرة أخرى. ($lastErr)',
+          code: 'file_upload_network_failed',
+        );
+      }
+
+      if (!isLast && chunkResp.statusCode == 308) {
+        offset = end;
+        continue;
+      }
+
+      if (chunkResp.statusCode < 200 || chunkResp.statusCode >= 300) {
+        final detail = _extractGoogleErrorMessage(chunkResp.body);
+        throw AppFailure(
+          detail.isEmpty
+              ? 'فشل رفع ملف المرجع (HTTP ${chunkResp.statusCode}). تأكد من سرعة الإنترنت وحاول مرة أخرى.'
+              : 'فشل رفع ملف المرجع (HTTP ${chunkResp.statusCode}): $detail',
+          code: 'file_upload_failed',
+        );
+      }
+
+      finalBody = chunkResp.body;
+      offset = end;
+    }
+
+    if (finalBody == null || finalBody.trim().isEmpty) {
+      throw const AppFailure(
+        'لم يتم استلام تأكيد اكتمال رفع ملف المرجع من الخادم.',
+        code: 'empty_upload_response',
       );
     }
 
-    final decoded = jsonDecode(uploadResp.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(finalBody) as Map<String, dynamic>;
     var fileObj = (decoded['file'] as Map<String, dynamic>?) ?? decoded;
     final fileName = fileObj['name']?.toString() ?? '';
     var fileUri = fileObj['uri']?.toString() ?? '';
@@ -614,7 +704,7 @@ $documentText
 
     if (fileName.isNotEmpty && state == 'PROCESSING') {
       onStatus?.call('تجهيز ملف المرجع على خوادم Gemini…');
-      for (var attempt = 0; attempt < 30; attempt++) {
+      for (var attempt = 0; attempt < 45; attempt++) {
         await Future<void>.delayed(const Duration(seconds: 2));
         final pollUri = Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/$fileName?key=$apiKey',
@@ -679,7 +769,7 @@ $documentText
         ],
         'generationConfig': {
           'temperature': 0.2,
-          'maxOutputTokens': 65536,
+          'maxOutputTokens': 8192,
         },
       };
 
@@ -691,11 +781,20 @@ $documentText
           )
           .timeout(timeout);
 
+      final errDetail =
+          (response.statusCode < 200 || response.statusCode >= 300)
+              ? _extractGoogleErrorMessage(response.body)
+              : '';
+
       if (response.statusCode == 404 ||
           response.statusCode == 429 ||
-          response.statusCode == 503) {
+          response.statusCode == 500 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
         lastFailure = AppFailure(
-          'HTTP ${response.statusCode}',
+          errDetail.isEmpty
+              ? 'تعذر إتمام الطلب (HTTP ${response.statusCode}).'
+              : 'تعذر إتمام الطلب (HTTP ${response.statusCode}): $errDetail',
           code: 'http_${response.statusCode}',
         );
         continue;
@@ -703,7 +802,9 @@ $documentText
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw AppFailure(
-          'تعذر إتمام الطلب (HTTP ${response.statusCode}).',
+          errDetail.isEmpty
+              ? 'تعذر إتمام الطلب (HTTP ${response.statusCode}).'
+              : 'تعذر إتمام الطلب (HTTP ${response.statusCode}): $errDetail',
           code: 'http_${response.statusCode}',
         );
       }
