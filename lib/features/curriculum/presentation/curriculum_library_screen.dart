@@ -36,6 +36,7 @@ class _CurriculumLibraryScreenState
   final Set<String> _selectedIds = {};
   String _selectedCategory = 'الكل';
   _CurriculumTaskMode _taskMode = _CurriculumTaskMode.questionBank;
+  bool _shuffleQuestions = true;
   bool _loading = true;
   bool _isProcessing = false;
   String _progressLabel = '';
@@ -423,6 +424,7 @@ class _CurriculumLibraryScreenState
               pdfInputs: pdfInputs,
               expectedLanguages: isAr ? const ['ar', 'en'] : const ['en'],
               extraInstructions: extra,
+              shuffleAcrossCurriculum: _shuffleQuestions,
               onStatus: (label) {
                 if (mounted) {
                   setState(() => _progressLabel = label);
@@ -755,6 +757,32 @@ class _CurriculumLibraryScreenState
                             onSelectionChanged: (s) =>
                                 setState(() => _taskMode = s.first),
                           ),
+                          if (_taskMode == _CurriculumTaskMode.questionBank) ...[
+                            const SizedBox(height: 6),
+                            SwitchListTile.adaptive(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              value: _shuffleQuestions,
+                              onChanged: (v) =>
+                                  setState(() => _shuffleQuestions = v),
+                              title: Text(
+                                isAr
+                                    ? 'ترتيب عشوائي شامل لكامل المنهج'
+                                    : 'Shuffle across entire curriculum',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                isAr
+                                    ? 'خلط أسئلة كل الوحدات داخل كل نوع مع نموذج إجابة موحّد'
+                                    : 'Mixes all units inside each question type with one Answer Key',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           TextField(
                             controller: _instructionsCtrl,

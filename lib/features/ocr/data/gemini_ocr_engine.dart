@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -68,6 +69,27 @@ class CurriculumUnit {
 
   final String title;
   final List<String> lessons;
+}
+
+/// Structured question item returned per unit so Dart can genuinely shuffle
+/// questions across ALL units/lessons and build one unified Answer Key table.
+class CurriculumQuestion {
+  const CurriculumQuestion({
+    required this.type,
+    required this.unit,
+    required this.lesson,
+    required this.question,
+    required this.answer,
+    this.options = const [],
+  });
+
+  /// Normalized type key: `'mcq'`, `'tf'`, `'complete'`, or `'essay'`.
+  final String type;
+  final String unit;
+  final String lesson;
+  final String question;
+  final String answer;
+  final List<String> options;
 }
 
 /// Primary OCR engine calling our Firebase Cloud Functions proxy (preferred)
@@ -477,13 +499,291 @@ $extraBlock
 ''';
   }
 
-  /// Generates a comprehensive, full-curriculum question bank using a 2-stage pipeline:
-  /// 1. Scans the entire PDF(s) once to extract ALL units & lessons (zero re-upload thanks to Files API URI cache).
-  /// 2. Generates an exhaustive question bank + answer key PER UNIT and merges them cleanly.
+  /// Normalizes free-form question type strings into `'mcq' | 'tf' | 'complete' | 'essay'`.
+  static String normalizeQuestionType(String raw) {
+    final t = raw.trim().toLowerCase();
+    if (t.contains('mcq') ||
+        t.contains('choice') ||
+        t.contains('اختيار') ||
+        t.contains('متعدد')) {
+      return 'mcq';
+    }
+    if (t == 'tf' ||
+        t.contains('true') ||
+        t.contains('false') ||
+        t.contains('صح') ||
+        t.contains('خطأ')) {
+      return 'tf';
+    }
+    if (t.contains('complete') ||
+        t.contains('blank') ||
+        t.contains('fill') ||
+        t.contains('أكمل') ||
+        t.contains('اكمل')) {
+      return 'complete';
+    }
+    return 'essay';
+  }
+
+  /// Parses structured question JSON returned per unit.
+  /// Tolerates Markdown code fences and skips empty/malformed entries safely.
+  static List<CurriculumQuestion> parseCurriculumQuestions(
+    String rawText, {
+    String fallbackUnit = '',
+  }) {
+    var cleaned = rawText.trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned
+          .replaceFirst(RegExp(r'^```(?:json)?\s*', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'\s*```$'), '')
+          .trim();
+    }
+    final startIdx = cleaned.indexOf('[');
+    final endIdx = cleaned.lastIndexOf(']');
+    if (startIdx == -1 || endIdx <= startIdx) return const [];
+
+    try {
+      final decoded = jsonDecode(cleaned.substring(startIdx, endIdx + 1));
+      if (decoded is! List) return const [];
+      final out = <CurriculumQuestion>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final question = (item['question'] ?? item['q'] ?? '').toString().trim();
+        final answer = (item['answer'] ?? item['a'] ?? '').toString().trim();
+        if (question.isEmpty || answer.isEmpty) continue;
+        final rawType = (item['type'] ?? 'essay').toString();
+        final unit = (item['unit'] ?? fallbackUnit).toString().trim();
+        final lesson = (item['lesson'] ?? '').toString().trim();
+        final rawOpts = item['options'];
+        final options = rawOpts is List
+            ? rawOpts
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : const <String>[];
+        out.add(
+          CurriculumQuestion(
+            type: normalizeQuestionType(rawType),
+            unit: unit.isNotEmpty ? unit : fallbackUnit,
+            lesson: lesson,
+            question: question,
+            answer: answer,
+            options: options,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Prompt requesting a comprehensive JSON array of questions for ONE unit
+  /// so Dart can genuinely shuffle across ALL units and keep one unified Answer Key.
+  static String buildUnitQuestionsJsonPrompt({
+    required CurriculumUnit unit,
+    required int unitIndex,
+    required int totalUnits,
+    required List<String> expectedLanguages,
+    String extraInstructions = '',
+  }) {
+    final isEnglishOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'en';
+    final langHint = isEnglishOnly
+        ? 'English'
+        : 'Arabic (preserving English terms, symbols, and formulas exactly as in the source PDF)';
+    final lessonsBlock = unit.lessons.isEmpty
+        ? '- Cover EVERY lesson, definition, table, and key fact in this unit.'
+        : unit.lessons.map((l) => '- $l').join('\n');
+    final trimmedExtra = extraInstructions.trim();
+    final extraBlock = trimmedExtra.isEmpty
+        ? ''
+        : '\nAdditional user instructions:\n$trimmedExtra\n';
+
+    return '''
+You are an expert curriculum examiner extracting an EXHAUSTIVE question bank strictly from the attached PDF(s).
+Focus EXCLUSIVELY on this unit:
+Unit $unitIndex/$totalUnits: ${unit.title}
+
+Lessons / topics that MUST ALL be covered:
+$lessonsBlock
+
+Respond in: $langHint.
+
+MANDATORY MINIMUM VOLUME PER LESSON:
+- "mcq" (4 choices in "options"): at least 5–6 questions per lesson
+- "tf" (True or False, brief correction if false in "answer"): at least 4–5 questions per lesson
+- "complete" (Fill in the blank using ______): at least 4–5 questions per lesson
+- "essay" (Explain / Why / Compare / Application / Problem): at least 3–4 questions per lesson
+$extraBlock
+Return STRICT JSON ONLY (no prose, no markdown fences, no commentary), matching this exact schema:
+[
+  {
+    "type": "mcq",
+    "unit": "${unit.title}",
+    "lesson": "اسم الدرس",
+    "question": "نص السؤال فقط بدون الاختيارات",
+    "options": ["أ) ...", "ب) ...", "ج) ...", "د) ..."],
+    "answer": "ب) الإجابة الصحيحة"
+  }
+]
+Do NOT invent facts outside the attached PDF(s).
+''';
+  }
+
+  /// Formats collected questions into clean Rich Markdown:
+  /// - When [shuffleAcrossCurriculum] is true: genuinely shuffles questions across
+  ///   ALL units inside each question type (MCQ, T/F, Complete, Essay), renumbers
+  ///   continuously 1..N, and builds ONE unified Answer Key table at the end.
+  /// - When false: groups sequentially by unit.
+  /// - Appends an honest warning note if any unit failed after retries.
+  static String formatQuestionBankMarkdown({
+    required List<CurriculumQuestion> questions,
+    required List<String> expectedLanguages,
+    required bool shuffleAcrossCurriculum,
+    List<String> missedUnits = const [],
+    math.Random? random,
+  }) {
+    final isEnglishOnly = expectedLanguages.length == 1 &&
+        expectedLanguages.first == 'en';
+    final rng = random ?? math.Random();
+    final unitsCovered = questions
+        .map((q) => q.unit.trim())
+        .where((u) => u.isNotEmpty)
+        .toSet()
+        .length;
+
+    final typeOrder = const ['mcq', 'tf', 'complete', 'essay'];
+    String typeLabel(String type) {
+      if (isEnglishOnly) {
+        return switch (type) {
+          'mcq' => 'Multiple Choice',
+          'tf' => 'True or False',
+          'complete' => 'Fill in the Blanks',
+          _ => 'Short Essay & Application',
+        };
+      }
+      return switch (type) {
+        'mcq' => 'أولاً: اختر الإجابة الصحيحة',
+        'tf' => 'ثانياً: ضع علامة (صح) أو (خطأ)',
+        'complete' => 'ثالثاً: أكمل العبارات التالية',
+        _ => 'رابعاً: أسئلة مقالية وتطبيقية',
+      };
+    }
+
+    final buf = StringBuffer();
+    final title = isEnglishOnly
+        ? '# Comprehensive Question Bank'
+        : '# بنك الأسئلة الشامل لكامل المنهج';
+    buf.writeln(title);
+    buf.writeln();
+    if (isEnglishOnly) {
+      buf.writeln(
+        '**Total questions:** ${questions.length} | **Units covered:** $unitsCovered | **Order:** ${shuffleAcrossCurriculum ? 'Shuffled across entire curriculum' : 'By unit'}',
+      );
+    } else {
+      buf.writeln(
+        '**إجمالي الأسئلة:** ${questions.length} سؤالاً | **الوحدات المغطاة:** $unitsCovered | **الترتيب:** ${shuffleAcrossCurriculum ? 'عشوائي شامل لكامل المنهج' : 'مرتب حسب الوحدات'}',
+      );
+    }
+    buf.writeln();
+
+    final answerRows = <({int number, CurriculumQuestion item})>[];
+    var qNum = 1;
+
+    void writeQuestion(CurriculumQuestion q) {
+      buf.writeln('**$qNum.** ${q.question}');
+      if (q.type == 'mcq' && q.options.isNotEmpty) {
+        for (final opt in q.options) {
+          buf.writeln('- $opt');
+        }
+      }
+      buf.writeln();
+      answerRows.add((number: qNum, item: q));
+      qNum++;
+    }
+
+    if (shuffleAcrossCurriculum) {
+      for (final type in typeOrder) {
+        final bucket = questions.where((q) => q.type == type).toList();
+        if (bucket.isEmpty) continue;
+        bucket.shuffle(rng);
+        buf.writeln('## ${typeLabel(type)} (${bucket.length})');
+        buf.writeln();
+        for (final q in bucket) {
+          writeQuestion(q);
+        }
+      }
+    } else {
+      final unitNames = <String>[];
+      for (final q in questions) {
+        final u = q.unit.trim().isEmpty
+            ? (isEnglishOnly ? 'General' : 'عام')
+            : q.unit.trim();
+        if (!unitNames.contains(u)) unitNames.add(u);
+      }
+      for (final unitName in unitNames) {
+        final unitQs = questions.where((q) {
+          final u = q.unit.trim().isEmpty
+              ? (isEnglishOnly ? 'General' : 'عام')
+              : q.unit.trim();
+          return u == unitName;
+        }).toList();
+        buf.writeln('## $unitName (${unitQs.length})');
+        buf.writeln();
+        for (final type in typeOrder) {
+          final bucket = unitQs.where((q) => q.type == type).toList();
+          if (bucket.isEmpty) continue;
+          buf.writeln('### ${typeLabel(type)}');
+          buf.writeln();
+          for (final q in bucket) {
+            writeQuestion(q);
+          }
+        }
+      }
+    }
+
+    if (missedUnits.isNotEmpty) {
+      buf.writeln();
+      final missedList = missedUnits.join('، ');
+      buf.writeln(
+        isEnglishOnly
+            ? '*Note: The following unit(s) could not be completed due to temporary service limits — please retry for them: $missedList*'
+            : '*تنبيه: تعذر إكمال الوحدات التالية بسبب ضغط مؤقت على الخدمة — يمكنك إعادة المحاولة لها منفردة: $missedList*',
+      );
+    }
+
+    buf.writeln();
+    buf.writeln('[[PAGE_BREAK]]');
+    buf.writeln();
+    buf.writeln(
+      isEnglishOnly ? '# Unified Answer Key' : '# نموذج الإجابة النموذجي الموحّد',
+    );
+    buf.writeln();
+    buf.writeln(
+      isEnglishOnly
+          ? '| # | Answer | Unit |'
+          : '| رقم السؤال | الإجابة النموذجية | الوحدة |',
+    );
+    buf.writeln('| --- | --- | --- |');
+    for (final row in answerRows) {
+      final cleanAns = row.item.answer.replaceAll('|', ' / ').replaceAll('\n', ' ');
+      final cleanUnit = row.item.unit.replaceAll('|', ' / ').replaceAll('\n', ' ');
+      buf.writeln('| ${row.number} | $cleanAns | $cleanUnit |');
+    }
+
+    return buf.toString().trim();
+  }
+
+  /// Generates a comprehensive, full-curriculum question bank using a resilient 2-stage pipeline:
+  /// 1. Scans the entire PDF(s) once to extract ALL units & lessons (reusing cached 48h `file_uri`).
+  /// 2. Generates structured JSON questions PER UNIT with retry + backoff so later units are NOT dropped.
+  /// 3. Optionally shuffles questions across ALL units via Dart `Random()` and builds ONE unified Answer Key.
   Future<List<PageLayout>> runComprehensiveQuestionBank({
     required List<GeminiPdfInput> pdfInputs,
     required List<String> expectedLanguages,
     String extraInstructions = '',
+    bool shuffleAcrossCurriculum = true,
     void Function(String statusLabel)? onStatus,
   }) async {
     final apiKey = await _effectiveGeminiKey();
@@ -519,26 +819,31 @@ $extraBlock
       onStatus: onStatus,
     );
 
-    // Stage 1: Scan full syllabus (units + lessons)
+    // Stage 1: Scan full syllabus (units + lessons) with retry
     onStatus?.call('فحص فهرس المنهج بالكامل (الوحدات والدروس)…');
     List<CurriculumUnit> units = const [];
-    try {
-      final syllabusPrompt = buildSyllabusExtractionPrompt(
-        fileNames: fileNames,
-        extraInstructions: extraInstructions,
-      );
-      final rawSyllabus = await _callGeminiPartsText(
-        apiKey: apiKey,
-        modelId: modelId,
-        parts: [
-          {'text': syllabusPrompt},
-          ...pdfParts,
-        ],
-        timeout: const Duration(seconds: 120),
-      );
-      units = parseCurriculumUnits(rawSyllabus);
-    } catch (_) {
-      units = const [];
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final syllabusPrompt = buildSyllabusExtractionPrompt(
+          fileNames: fileNames,
+          extraInstructions: extraInstructions,
+        );
+        final rawSyllabus = await _callGeminiPartsText(
+          apiKey: apiKey,
+          modelId: modelId,
+          parts: [
+            {'text': syllabusPrompt},
+            ...pdfParts,
+          ],
+          timeout: const Duration(seconds: 120),
+        );
+        units = parseCurriculumUnits(rawSyllabus);
+        if (units.isNotEmpty) break;
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(seconds: 3));
+        }
+      }
     }
 
     // Fallback if no structured units could be extracted
@@ -571,38 +876,76 @@ $extraBlock
       return pages;
     }
 
-    // Stage 2: Exhaustive generation per unit (reusing the same uploaded file_uri!)
-    final unitMarkdownSections = <String>[];
+    // Stage 2: Collect structured JSON questions per unit with spacing + retry/backoff
+    final allQuestions = <CurriculumQuestion>[];
+    final fallbackMarkdownSections = <String>[];
+    final missedUnits = <String>[];
     Object? lastError;
+
     for (var i = 0; i < units.length; i++) {
       final unit = units[i];
-      onStatus?.call('توليد أسئلة الوحدة ${i + 1} من ${units.length}: ${unit.title}…');
-      try {
-        final unitPrompt = buildUnitQuestionBankPrompt(
-          unit: unit,
-          unitIndex: i + 1,
-          totalUnits: units.length,
-          expectedLanguages: expectedLanguages,
-          extraInstructions: extraInstructions,
+      if (i > 0) {
+        // Gentle spacing avoids hitting Gemini per-minute rate limits (429)
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+
+      var unitSucceeded = false;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        onStatus?.call(
+          attempt == 0
+              ? 'توليد أسئلة الوحدة ${i + 1} من ${units.length}: ${unit.title}…'
+              : 'إعادة محاولة الوحدة ${i + 1} من ${units.length} (${attempt + 1}/3): ${unit.title}…',
         );
-        final unitMd = await _callGeminiPartsText(
-          apiKey: apiKey,
-          modelId: modelId,
-          parts: [
-            {'text': unitPrompt},
-            ...pdfParts,
-          ],
-          timeout: const Duration(seconds: 210),
-        );
-        if (unitMd.trim().isNotEmpty) {
-          unitMarkdownSections.add(unitMd.trim());
+        try {
+          final unitPrompt = buildUnitQuestionsJsonPrompt(
+            unit: unit,
+            unitIndex: i + 1,
+            totalUnits: units.length,
+            expectedLanguages: expectedLanguages,
+            extraInstructions: extraInstructions,
+          );
+          final rawJson = await _callGeminiPartsText(
+            apiKey: apiKey,
+            modelId: modelId,
+            parts: [
+              {'text': unitPrompt},
+              ...pdfParts,
+            ],
+            timeout: const Duration(seconds: 210),
+          );
+          final parsed = parseCurriculumQuestions(
+            rawJson,
+            fallbackUnit: unit.title,
+          );
+          if (parsed.isNotEmpty) {
+            allQuestions.addAll(parsed);
+            unitSucceeded = true;
+            break;
+          }
+          // If Gemini returned plain Markdown instead of JSON, keep it rather than losing the unit
+          if (rawJson.trim().length > 80) {
+            fallbackMarkdownSections.add(rawJson.trim());
+            unitSucceeded = true;
+            break;
+          }
+        } catch (e) {
+          lastError = e;
+          if (attempt < 2) {
+            final delaySec = attempt == 0 ? 4 : 8;
+            onStatus?.call(
+              'انتظار مؤقت ($delaySec ث) ثم استكمال الوحدة ${i + 1}…',
+            );
+            await Future<void>.delayed(Duration(seconds: delaySec));
+          }
         }
-      } catch (e) {
-        lastError = e;
+      }
+
+      if (!unitSucceeded) {
+        missedUnits.add(unit.title);
       }
     }
 
-    if (unitMarkdownSections.isEmpty) {
+    if (allQuestions.isEmpty && fallbackMarkdownSections.isEmpty) {
       throw lastError ??
           const AppFailure(
             'تعذر توليد بنك الأسئلة لأي وحدة في المنهج.',
@@ -610,7 +953,19 @@ $extraBlock
           );
     }
 
-    final combinedMarkdown = unitMarkdownSections.join('\n\n[[PAGE_BREAK]]\n\n');
+    final combinedMarkdown = allQuestions.isNotEmpty
+        ? [
+            formatQuestionBankMarkdown(
+              questions: allQuestions,
+              expectedLanguages: expectedLanguages,
+              shuffleAcrossCurriculum: shuffleAcrossCurriculum,
+              missedUnits: missedUnits,
+            ),
+            if (fallbackMarkdownSections.isNotEmpty)
+              fallbackMarkdownSections.join('\n\n[[PAGE_BREAK]]\n\n'),
+          ].join('\n\n[[PAGE_BREAK]]\n\n')
+        : fallbackMarkdownSections.join('\n\n[[PAGE_BREAK]]\n\n');
+
     final pages = RichMarkdownParser.parseMultiPage(
       combinedMarkdown,
       engineUsed: 'curriculum-qbank',
